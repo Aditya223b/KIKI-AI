@@ -340,7 +340,7 @@ if (audioEl && typeof document !== 'undefined') {
 function fetchAudio(text, { cacheOnly = false } = {}) {
   const key = `${cacheOnly ? 'c:' : ''}${text}`;
   if (audioCache.has(key)) return audioCache.get(key);
-  const job = fetch('/api/tts', {
+  const job = fetch(location.pathname==='/mentor'?'/mentor-api/tts':'/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, cacheOnly }),

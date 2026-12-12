@@ -1,15 +1,17 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import Landing from './Landing.jsx';
+import Mentor from './Mentor.jsx';
 import App from './App.jsx';
 import AdminApp from './admin/AdminApp.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import './index.css';
 
+if(location.pathname==='/' && new URLSearchParams(location.search).has('src')) history.replaceState(null,'','/mentor'+location.search);
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      {document.querySelector('meta[name=kiki-site]') && window.location.pathname === '/' ? <Landing /> : window.location.pathname.startsWith('/admin') ? <AdminApp /> : <App />}
+      {window.location.pathname==='/mentor' ? <Mentor/> : document.querySelector('meta[name=kiki-site]') && window.location.pathname === '/' ? <Landing /> : window.location.pathname.startsWith('/admin') ? <AdminApp /> : <App />}
     </ErrorBoundary>
   </React.StrictMode>,
 );
