@@ -178,7 +178,7 @@ async function buildPattern(user, state, text) {
         temperature: 0,
         maxTokens: 120,
         system:
-          'Translate the latest learner idea faithfully into a short natural English practice sentence. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
+          'Translate the latest learner idea faithfully into a short natural English practice sentence. Keep the learner\'s own topic and words; the mission is only background and must never replace what they said. If they ask for something (for example "write my essay"), the sentence is them saying that same request politely. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
         messages: [
           {
             role: 'user',
