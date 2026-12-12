@@ -4,6 +4,7 @@
     {"source": "/u/:token/pay", "destination": "/index.html"},
     {"source": "/u/:token", "destination": "/index.html"},
     {"source": "/mentor", "destination": "/index.html"},
+    {"source": "/partner/:code", "destination": "/index.html"},
     {"source": "/mentor-api/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/mentor-api/:path*"},
     {"source": "/signup/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/signup/:path*"},
     {"source": "/api/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/api/:path*"},

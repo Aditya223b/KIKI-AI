@@ -13,6 +13,7 @@ import tts from './tts.js';
 import status from './status.js';
 
 import { allowance } from '../services/minutesBank.js';
+import { sourceFor } from '../services/source.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
@@ -47,17 +48,25 @@ router.get('/plans/:token',async(req,res,next)=>{
   } catch(error){ next(error); }
 });
 router.get('/session',(req,res)=>res.json(snapshot(current(req))));
+// Public partner landing data: name and aggregate counts only, never learner details.
+router.get('/partners/:code',(req,res)=>{
+  const partner=db.prepare('SELECT code,name,type FROM partners WHERE code=? COLLATE NOCASE').get(String(req.params.code).slice(0,50));
+  if(!partner) return res.sendStatus(404);
+  const counts=db.prepare(`SELECT count(*) learners, coalesce(sum(mentor_step=6),0) onboarded,
+    (SELECT count(*) FROM calls c JOIN users v ON v.id=c.user_id WHERE v.source_code=? AND c.ended_at IS NOT NULL) calls
+    FROM users WHERE source_code=?`).get(partner.code,partner.code);
+  res.json({...partner,...counts});
+});
 router.post('/begin',(req,res)=>{
   const existing=current(req);
   if(existing) return res.json(snapshot(existing));
   if(req.body.adult!==true) return res.sendStatus(400);
-  const src=String(req.body.src||'').trim().slice(0,50);
-  const partner=db.prepare('SELECT code FROM partners WHERE code=? COLLATE NOCASE').get(src);
+  const source=sourceFor(req.body.src);
   const id=randomUUID(), key=randomBytes(32).toString('hex'), age=30*86400000;
   db.transaction(()=>{
     users.create(id);
     db.prepare('UPDATE users SET mentor_step=1,adult_at=?,source_channel=?,source_code=? WHERE id=?')
-      .run(new Date().toISOString(),partner?'d2b':'d2c',partner?.code||(['ig_reel','qr','referral'].includes(src)?src:'organic'),id);
+      .run(new Date().toISOString(),source.source_channel,source.source_code,id);
     db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
     db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
   })();

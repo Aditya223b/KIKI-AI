@@ -23,6 +23,12 @@ test('no-key mentor journey, attribution, resume, isolation and first-call hando
   const [one,two]=await Promise.all(['NIT2026','unknown'].map(src=>post('begin',{adult:true,src})));
   const cookie=one.headers.get('set-cookie').split(';')[0],other=two.headers.get('set-cookie').split(';')[0];
   assert.equal((await one.json()).user.source_channel,'d2b');assert.equal((await two.json()).user.source_code,'organic');
+  const partner=await (await fetch(url+'partners/nit2026')).json();
+  assert.equal(partner.code,'NIT2026');assert.equal(partner.learners,1);assert.equal(partner.id,undefined);
+  assert.equal((await fetch(url+'partners/NOPE')).status,404);
+  const {recordSource}=await import('../services/source.js');const {users}=await import('../db.js');
+  users.create('wa-learner-01');assert.deepEqual(recordSource('wa-learner-01','speak26'),{source_channel:'d2b',source_code:'SPEAK26'});
+  assert.equal(recordSource('wa-learner-01','NIT2026').source_code,'SPEAK26');
   async function answer(step,fields){const r=await post('answer',{step,...fields},cookie);assert.equal(r.status,200);return r.json();}
   await answer(1,{text:'हिंदी'});await answer(2,{text:'अगले सप्ताह मेरा नौकरी का इंटरव्यू है।',voice:true});
   assert.equal((await post('answer',{step:2,text:'duplicate'},cookie)).status,409);

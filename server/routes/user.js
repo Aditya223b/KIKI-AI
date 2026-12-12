@@ -6,6 +6,7 @@ import { publicUser } from '../services/userView.js';
 import { nextDayMessage } from '../services/brain.js';
 import { PAIRS } from '../services/languages.js';
 import { DIAL_START } from '../services/dial.js';
+import { recordSource } from '../services/source.js';
 
 const router = Router();
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id);
@@ -29,6 +30,14 @@ router.post('/', (req, res) => {
   id = id || crypto.randomUUID();
   if (!users.get(id)) createWithGreeting(id);
   res.json(payload(id));
+});
+
+// POST /api/user/source { id, code } → first-touch attribution from WhatsApp's "Hi Kiki · CODE".
+// Only the private API serves this; the public learner site does not allow it.
+router.post('/source', (req, res) => {
+  const { id, code } = req.body || {};
+  if (!validId(id) || !users.get(id)) return res.status(404).json({ error: 'not_found' });
+  res.json(recordSource(id, code));
 });
 
 // GET /api/user/:id → { user, messages }
