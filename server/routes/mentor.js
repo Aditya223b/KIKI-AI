@@ -11,6 +11,7 @@ import turn from './turn.js';
 import tts from './tts.js';
 import status from './status.js';
 
+import { allowance } from '../services/minutesBank.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
@@ -33,13 +34,15 @@ function current(req) {
 function snapshot(user) {
   if (!user) return {step:0};
   const progress = latestProgress(user);
-  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress};
+  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress, allowance:user.mentor_step===6?allowance(user):null};
 }
 router.get('/plans/:token',async(req,res,next)=>{
   try {
     const plan=await readPlan(req.params.token);
     res.set('X-Robots-Tag','noindex, nofollow');
-    return plan ? res.json(plan) : res.sendStatus(404);
+    const owner=current(req);
+    const canPractise=Boolean(owner && db.prepare('SELECT 1 FROM plans WHERE page_token=? AND user_id=?').get(req.params.token,owner.id));
+    return plan ? res.json({...plan,canPractise}) : res.sendStatus(404);
   } catch(error){ next(error); }
 });
 router.get('/session',(req,res)=>res.json(snapshot(current(req))));

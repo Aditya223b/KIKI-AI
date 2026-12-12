@@ -135,6 +135,7 @@ export default function CallScreen({ user, onEnded }) {
   const [helpline, setHelpline] = useState(null);
   const [lang, setLang] = useState(langs[0]);
 
+  const confirmTyping = useRef(null);
   const runToken = useRef(null); // only the current run of the call loop may act
   const callRef = useRef(null); // { callId, maxCallSeconds, silenceEndMs, startedAtMs }
   const micRef = useRef(null);
@@ -154,6 +155,7 @@ export default function CallScreen({ user, onEnded }) {
       endingRef.current = true;
       runToken.current = null;
       setPhase('ending');
+      confirmTyping.current?.();
       listenerRef.current?.abort();
       player.stop();
       micRef.current?.close();
@@ -194,7 +196,14 @@ export default function CallScreen({ user, onEnded }) {
       // Open the mic for the level meter + silence detection (not on Android: there the
       // browser's recognition needs the mic to itself).
       let mic = null;
-      if (!isAndroid && navigator.mediaDevices?.getUserMedia) {
+      if (mentor && voiceAvailable && !navigator.mediaDevices?.getUserMedia) voiceAvailable=false;
+      if (mentor && isAndroid && voiceAvailable) {
+        try {
+          const probe=await navigator.mediaDevices.getUserMedia({audio:true});
+          probe.getTracks().forEach(track=>track.stop());
+        } catch { voiceAvailable=false; }
+      }
+      if (!isAndroid && (!mentor || voiceAvailable) && navigator.mediaDevices?.getUserMedia) {
         try {
           mic = await openMic();
         } catch (e) {
@@ -211,10 +220,18 @@ export default function CallScreen({ user, onEnded }) {
       if (!live()) return mic?.close();
       micRef.current = mic;
 
+      if(mentor && !voiceAvailable) {
+        setPhase('confirmTyping');
+        await new Promise(resolve=>{confirmTyping.current=resolve;});
+        confirmTyping.current=null;
+        if(!live()) return;
+        setPhase('connecting');
+      }
       let start;
       try {
         start = await api.callStart(user.id);
-      } catch {
+      } catch (e) {
+        if(mentor && e.status===409) return endRef.current('allowance');
         setError('Couldn’t connect the call. Check that the server is running.');
         setPhase('error');
         return;
@@ -375,6 +392,7 @@ export default function CallScreen({ user, onEnded }) {
     return () => {
       window.removeEventListener('pagehide', onHide);
       if (runToken.current === token) runToken.current = null;
+      confirmTyping.current?.();
       listenerRef.current?.abort();
       player.stop();
       micRef.current?.close();
@@ -478,6 +496,7 @@ export default function CallScreen({ user, onEnded }) {
         </div>
         <div className="text-center" role="status" aria-live="polite">
           <div className="text-base font-medium">{status}</div>
+          {phase==='confirmTyping' && <><p>Voice input is unavailable. You can use this call for typed practice.</p><button className="mt-3 rounded-full bg-white px-4 py-2 text-black" onClick={()=>confirmTyping.current?.()}>Join with typed replies</button></>}
           {error && <p className="mt-2 max-w-[300px] text-sm text-white/85">{error}</p>}
         </div>
       </div>

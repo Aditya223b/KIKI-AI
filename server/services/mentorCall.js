@@ -1,5 +1,7 @@
 // The call owns its clock, current exercise and the receipts for processed turns.
 import { db, calls, messages, words } from '../db.js';
+import {finishCall} from './finishCall.js';
+import {allowance,reserve} from './minutesBank.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
@@ -93,18 +95,6 @@ const receipt = (id, key) =>
       'SELECT response FROM mentor_turns WHERE call_id=? AND request_id=?',
     )
     .get(id, key);
-export function capEnd(call) {
-  const row = rowFor(call.id);
-  if (row)
-    db.prepare(
-      'UPDATE calls SET ended_at=? WHERE id=? AND ended_at IS NULL',
-    ).run(
-      new Date(
-        Math.min(Date.now(), Date.parse(call.started_at) + row.seconds * 1000),
-      ).toISOString(),
-      call.id,
-    );
-}
 export const startExercise = db.transaction((user) => {
   const previous = db
     .prepare(
@@ -118,19 +108,22 @@ export const startExercise = db.transaction((user) => {
     call.ended_at ||
     Date.now() >= Date.parse(call.started_at) + row.seconds * 1000
   ) {
-    if (call && !call.ended_at) capEnd(call);
+    if (call && !call.ended_at) finishCall(user,call);
+    const now=Date.now();
+    const limits=allowance(user,now);
+    if (limits.reason) return {blocked:limits};
     calls.closeOpen(user.id);
     call = calls.create(user.id);
-    const seconds =
-      previous && [5, 10, 15].includes(user.preferred_minutes)
-        ? user.preferred_minutes * 60
-        : 300;
+    const seconds=previous ? limits.maxSeconds : Math.min(300,limits.maxSeconds);
+    reserve(user.id,call.id,seconds,now);
+    const timeEn=seconds%60===0 ? (seconds/60)+' minutes' : Math.floor(seconds/60)+' min '+seconds%60+' sec';
+    const timeHi=seconds%60===0 ? (seconds/60)+' मिनट' : Math.floor(seconds/60)+' मिनट '+seconds%60+' सेकंड';
     const mission = missionFor(user);
     const text =
       line(
         user,
-        `We have ${seconds / 60} minutes. You can start in your own language.`,
-        `हमारे पास ${seconds / 60} मिनट हैं। अपनी भाषा में बताइए।`,
+        `We have ${timeEn}. You can start in your own language.`,
+        `हमारे पास ${timeHi} हैं। अपनी भाषा में बताइए।`,
       ) +
       ' ' +
       mission.prompt;

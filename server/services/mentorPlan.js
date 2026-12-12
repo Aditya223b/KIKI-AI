@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { db, users, words } from '../db.js';
+import { finishExpired } from './finishCall.js';
+import { allowance } from './minutesBank.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 
@@ -94,6 +96,7 @@ function card(row) {
 
 // Create links lazily so learners with calls from earlier releases also get a plan.
 export function latestProgress(user) {
+  finishExpired(user);
   const latest = completedCalls.get(user.id);
   if (!latest) return null;
   const lookup = db.prepare('SELECT page_token FROM plans WHERE user_id=?');
@@ -198,6 +201,7 @@ export async function readPlan(token) {
       );
     plan = await pending.get(token);
   }
+  finishExpired(user);
   const history = completedCalls.all(user.id).map(card);
   const start = dateInIndia(row.created_at);
   const spokenDays = new Set(
@@ -206,6 +210,7 @@ export async function readPlan(token) {
       .map((c) => daysBetween(start, c.date) + 1),
   );
   return {
+    allowance: allowance(user),
     goal: user.goal_text,
     category: user.goal_category,
     deadline: user.deadline_date,

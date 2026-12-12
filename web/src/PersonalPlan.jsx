@@ -13,6 +13,24 @@ const duration = (seconds) =>
     : Math.floor(seconds / 60) +
       ' min' +
       (seconds % 60 ? ' ' + (seconds % 60) + ' sec' : '');
+export function Allowance({bank,say=en=>en}) {
+  if(!bank) return null;
+  const date=value=>new Date(value).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' IST';
+  const reasons={
+    daily_cap:say('Daily practice opens again at ','अगला अभ्यास शुरू होगा ')+date(bank.resetAt),
+    trial_used:say('You’ve used your trial calls.','आपकी ट्रायल कॉल पूरी हो गई हैं।'),
+    trial_expired:say('Your trial has ended.','आपका ट्रायल समाप्त हो गया है।'),
+    plan_expired:say('Your plan has ended.','आपकी योजना समाप्त हो गई है।'),
+    balance_empty:say('You’ve used all your minutes.','आपके मिनट पूरे हो गए हैं।')
+  };
+  return <section className="practice-card"><h2>{bank.mode==='trial'?say('Free trial','मुफ़्त ट्रायल'):say('Minutes bank','अभ्यास के मिनट')}</h2>
+    <p>{bank.mode==='trial'?say(bank.trialCallsLeft+' trial calls left · up to '+duration(bank.trialSeconds)+' each',bank.trialCallsLeft+' ट्रायल कॉल शेष · हर कॉल '+duration(bank.trialSeconds)+' तक'):say('Remaining time','शेष समय')+' · '+duration(bank.balanceSeconds)}</p>
+    <p>{say('Practised today','आज का अभ्यास')} · {duration(bank.todaySeconds)} / {duration(bank.dailyLimitSeconds)}</p>
+    {bank.expiresAt && <p>{say('Ends','समाप्ति')} · {date(bank.expiresAt)}</p>}
+    {bank.reason && <p role="status">{reasons[bank.reason]}</p>}
+    {bank.reason && bank.reason!=='daily_cap' && <p>{say('Plan purchases and minute top-ups are coming in the payment sprint.','अगले संस्करण में आप प्लान और अतिरिक्त मिनट खरीद सकेंगे।')}</p>}
+  </section>;
+}
 export function ProgressCard({ card, say = (en) => en }) {
   return (
     <section className="practice-card">
@@ -132,6 +150,8 @@ export default function PersonalPlan({ token }) {
             </p>
           </div>
           <section>
+            <Allowance bank={data.allowance}/>
+            {data.canPractise && !data.allowance.reason && <a className="plan-link" href="/mentor">Start practice</a>}
             <h2>Your progress</h2>
             <dl>
               {[

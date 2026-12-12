@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {browserSttSupported,createHoldRecognizer} from './voice/browserStt.js';
 import {setNaturalVoiceAvailable} from './voice/player.js';
-import {ProgressCard} from './PersonalPlan.jsx';
+import {ProgressCard,Allowance} from './PersonalPlan.jsx';
 import CallScreen from './screens/CallScreen.jsx';
 import './mentor.css';
 
@@ -56,6 +56,11 @@ export default function Mentor(){
       recorder.current=rec;rec.start();setMic(true);
     }catch{setError(invalid);setMic(false);}
   }
+  useEffect(()=>{
+    if(state?.allowance?.reason!=='daily_cap') return;
+    const timer=setTimeout(load,Math.max(50,state.allowance.resetAt-Date.now()+100));
+    return ()=>clearTimeout(timer);
+  },[state?.allowance?.reason,state?.allowance?.resetAt]);
   async function startCall(){
     window.speechSynthesis?.cancel();
     try{const status=await request('status');setNaturalVoiceAvailable(status.tts && status.tts!=='browser');}catch{setNaturalVoiceAvailable(false);}
@@ -84,9 +89,9 @@ export default function Mentor(){
     <label htmlFor="mentor-answer">{say('Your own words','अपने शब्दों में')}</label><input id="mentor-answer" maxLength={1500} value={text} onChange={e=>{setText(e.target.value);setSpoken(false);}}/>
     <div>{browserSttSupported&&<button type="button" disabled={busy} onClick={toggleMic}>{mic?say('Finish recording','रिकॉर्डिंग समाप्त करें'):say('Record answer','बोलकर जवाब दें')}</button>}
     <button className="mentor-primary" disabled={busy||mic||!text.trim()}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
-    <>{state.progress && <ProgressCard card={state.progress} say={say}/>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
+    <><Allowance bank={state.allowance} say={say}/>{state.progress && <ProgressCard card={state.progress} say={say}/>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
     <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
-    <button className="mentor-primary" onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
+    <button className="mentor-primary" disabled={Boolean(state.allowance?.reason)} onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
     {later?<p>{say('Your answers are saved on this browser.','आपके जवाब सहेज लिए गए हैं।')}</p>:<button onClick={()=>setLater(true)}>{say('Later','बाद में')}</button>}</>}
     {error&&<p role="alert">{error}</p>}</>}</article></main>;
 }

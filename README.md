@@ -246,3 +246,9 @@ Kiki asks for an idea, builds an English sentence, listens for it, then asks the
 ### Mentor plans and progress cards
 
 After a mentor call, the learner can open their plan from the call card at `/mentor`. The random `/u/:token` link also works in another browser without a session. Anyone holding the link can read the goal, timeline and practice progress. The public response omits account IDs, contact details and raw transcripts. Goal templates cover interviews, study, moving abroad and everyday conversation. An optional model can personalise the wording on first open within a short time budget. SQLite keeps the resulting timeline stable. Completed call records drive durations, and a tick means speaking practice was recorded on that day. Available minutes and purchases belong to the minutes-bank and payment sprints.
+
+### Minutes bank
+
+New mentor calls use a two-call trial (up to five minutes each) starting on first connection and expiring seven days later. A learner can explicitly join with typed replies if voice input is unavailable. Opening a link or cancelling before connection uses no allowance. Calls made before metering was introduced stay in progress history and cost zero.
+
+SQLite reserves one row per connected call. Rejoining an open call reuses its deadline. Elapsed seconds are capped and settled once on hang-up or on the next visit after a disconnect. A disconnected call keeps its timer until its allotted time expires. Paid plan credits use unique purchase references and accumulate until plan expiry. Current balance, preferred duration, time before expiry and the daily limit all constrain call length. The India practice day resets at midnight IST; calls crossing that boundary end there and can be restarted. The signed-in owner can go from the plan to the call invitation. Payment checkout and scheduled reminders are separate integrations.
