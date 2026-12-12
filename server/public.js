@@ -35,6 +35,7 @@ export function landingServer(app) {
     req.url=url.pathname+url.search;
     app.handle(req,res,next);
   });
+  site.use('/mentor-voice',express.static(path.join(config.webDist,'mentor-voice')));
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
   site.get(['/','/practice','/mentor','/u/:token','/u/:token/pay'],(req,res)=>{
     if (req.path==='/practice' && !session(req)) return res.redirect('/');

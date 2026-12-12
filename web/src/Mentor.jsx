@@ -3,18 +3,13 @@ import {browserSttSupported,createHoldRecognizer} from './voice/browserStt.js';
 import {setNaturalVoiceAvailable} from './voice/player.js';
 import {ProgressCard,Allowance} from './PersonalPlan.jsx';
 import CallScreen from './screens/CallScreen.jsx';
+import copy from './mentorQuestions.json';
 import './mentor.css';
 
 const languages=['Hindi','English','Tamil','Telugu','Other'];
 const languageLabels=['हिंदी','English','தமிழ்','తెలుగు','Other'];
 const goals=['job','personal','study','abroad'];
-const copy=[
-  ['Which language feels most comfortable?','आप किस भाषा में सहज हैं?'],
-  ['What would you like English to help you do?','आप अंग्रेज़ी क्यों सुधारना चाहते हैं?'],
-  ['Is there a date you’re preparing for?','क्या आप किसी खास तारीख़ के लिए तैयारी कर रहे हैं?'],
-  ['When would you like to practise, and for how long?','कितने बजे और कितनी देर अभ्यास करना चाहेंगे?'],
-  ['Tell me one line about your day, in any language.','अपने दिन के बारे में किसी भी भाषा में एक लाइन बताइए।'],
-];
+
 async function request(route,body){
   const r=await fetch('/mentor-api/'+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const data=await r.json().catch(()=>({}));
@@ -25,23 +20,33 @@ export default function Mentor(){
   const [state,setState]=useState(null),[adult,setAdult]=useState(false),[text,setText]=useState(''),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[date,setDate]=useState(''),[time,setTime]=useState(''),[mins,setMins]=useState(null);
   const [mic,setMic]=useState(false),[spoken,setSpoken]=useState(false),[calling,setCalling]=useState(false),[later,setLater]=useState(false);
+  const questionAudio=useRef(null);
+  const [reading,setReading]=useState(false);
   const recorder=useRef(null),lock=useRef(false);
   async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
-  useEffect(()=>{load();return()=>{recorder.current?.abort();window.speechSynthesis?.cancel();};},[]);
+  useEffect(()=>{load();return()=>{recorder.current?.abort();questionAudio.current?.pause();};},[]);
   const step=state?.step||1, user=state?.user,lang=user?.comfort_language;
   const say=(en,hi)=>lang==='English'?en:lang==='Hindi'?hi:hi+' / '+en;
   const q=step===1?copy[0].join(' / '):step<=5?say(...copy[step-1]):state?.returningCaller?say('Ready for your next call?', 'अगली कॉल के लिए तैयार हैं?'):say('Shall we start a five-minute call?', 'क्या अभी पाँच मिनट की कॉल शुरू करें?');
-  function read(){
-    if(!window.speechSynthesis)return;
-    window.speechSynthesis.cancel();
-    const parts=step===1?[['en-IN',copy[0][0]],['hi-IN',copy[0][1]]]:lang==='Hindi'?[['hi-IN',q]]:lang==='English'?[['en-IN',q]]:[['hi-IN',q.split(' / ')[0]],['en-IN',q.split(' / ')[1]]];
-    for(const [locale,line] of parts){const utterance=new SpeechSynthesisUtterance(line);utterance.lang=locale;window.speechSynthesis.speak(utterance);}
+  const clipLanguage=step===1?'both':lang==='Hindi'?'hi':lang==='English'?'en':'both';
+  function stopReading(){
+    const audio=questionAudio.current;
+    if(audio){audio.pause();audio.currentTime=0;}
+    setReading(false);
+  }
+  async function read(){
+    const audio=questionAudio.current;
+    if(!audio) return;
+    if(!audio.paused){stopReading();return;}
+    setError('');
+    try{await audio.play();}
+    catch(e){if(e.name!=='AbortError' && questionAudio.current===audio) setError(say('Audio could not play. Tap to retry.','आवाज़ नहीं चल पाई। फिर से कोशिश करें।'));}
   }
   const invalid=say('Check your answer or choose one of the options.','उत्तर जाँचें या नीचे कोई विकल्प चुनें।');
   async function answer(fields){
     if(lock.current)return;
     if(!state?.step && !adult){setError('Please confirm you’re 18 or older. / कृपया 18+ की पुष्टि करें।');return;}
-    lock.current=true;setBusy(true);setError('');window.speechSynthesis?.cancel();recorder.current?.abort();recorder.current=null;setMic(false);
+    lock.current=true;setBusy(true);setError('');stopReading();recorder.current?.abort();recorder.current=null;setMic(false);
     try {
       if(!state?.step) await request('begin',{adult,src:new URLSearchParams(location.search).get('src')});
       const next=await request('answer',{step,voice:spoken,...fields});
@@ -52,7 +57,7 @@ export default function Mentor(){
   async function toggleMic(){
     if(mic){const active=recorder.current;setMic(false); const result=await active.stop();if(recorder.current!==active)return;
       recorder.current=null;setText(result.text);setSpoken(true);if(!result.text)setError(say('Try again, type, or choose an option.','फिर बोलें, लिखें या विकल्प चुनें।'));return;}
-    try{window.speechSynthesis?.cancel();setError('');const rec=createHoldRecognizer({lang:({Hindi:'hi-IN',Tamil:'ta-IN',Telugu:'te-IN'})[lang]||'en-IN',onInterim:setText});
+    try{stopReading();setError('');const rec=createHoldRecognizer({lang:({Hindi:'hi-IN',Tamil:'ta-IN',Telugu:'te-IN'})[lang]||'en-IN',onInterim:setText});
       recorder.current=rec;rec.start();setMic(true);
     }catch{setError(invalid);setMic(false);}
   }
@@ -62,7 +67,7 @@ export default function Mentor(){
     return ()=>clearTimeout(timer);
   },[state?.allowance?.reason,state?.allowance?.resetAt]);
   async function startCall(){
-    window.speechSynthesis?.cancel();
+    stopReading();
     try{const status=await request('status');setNaturalVoiceAvailable(status.tts && status.tts!=='browser');}catch{setNaturalVoiceAvailable(false);}
     setCalling(true);
   }
@@ -72,7 +77,11 @@ export default function Mentor(){
     {!state?<><h1>Kiki</h1><button onClick={load}>{error||'Loading…'}</button></>:
     <><div className="mentor-track" aria-label={step+'/5'}>{copy.map((_,i)=><i key={i} className={i<step?'filled':''}/>)}</div>
     <small>{step<=5?say('Question '+step+' of 5','सवाल '+step+' / 5'):say('Ready to practise','अभ्यास के लिए तैयार')}</small><h1>{q}</h1>
-    {step<=5 && window.speechSynthesis && <button className="listen" onClick={read}>{say('▶ Hear question','▶ सवाल सुनें')}</button>}
+    {step<=5 && <>
+      <audio key={step+'-'+clipLanguage} ref={questionAudio} preload="none" src={'/mentor-voice/'+step+'-'+clipLanguage+'.m4a'}
+        onPlay={()=>setReading(true)} onPause={()=>setReading(false)} onEnded={()=>setReading(false)}/>
+      <button className="listen" disabled={mic||busy} onClick={read}>{reading?say('■ Stop audio','■ रोकें'):say('▶ Hear question','▶ सवाल सुनें')}</button>
+    </>}
     {step===1 && <label className="mentor-age"><input type="checkbox" checked={adult||!!state.step} onChange={e=>setAdult(e.target.checked)}/> I’m 18 or older. Kiki is my AI practice companion. / मैं 18 साल या उससे अधिक उम्र का हूँ।</label>}
     {step<=5?<><div className="mentor-options">
     {step===1 && languages.map((v,i)=>choice(languageLabels[i],{text:v}))}
