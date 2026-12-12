@@ -129,7 +129,8 @@ router.post('/answer',async(req,res,next)=>{
     const duration=normalized.match(/(5|10|15|five|ten|fifteen|पाँच|पांच|दस|पंद्रह)\s*(?:minutes?|mins?|मिनट)/i);
     const slotText=duration?normalized.replace(duration[0],''):normalized;
     const time=b.time || parseCallTime(slotText).time;
-    const mins=b.minutes || Number(duration?.[1]) || ({five:5,ten:10,fifteen:15,'पाँच':5,'पांच':5,'दस':10,'पंद्रह':15})[duration?.[1]?.toLowerCase()];
+    // A time with no duration ("8 baje", "evening") uses five minutes, the length of the first call.
+    const mins=b.minutes || Number(duration?.[1]) || ({five:5,ten:10,fifteen:15,'पाँच':5,'पांच':5,'दस':10,'पंद्रह':15})[duration?.[1]?.toLowerCase()] || (/minutes?|mins?|मिनट|minat/i.test(normalized)?undefined:5);
     if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||'') || ![5,10,15].includes(mins)) return res.status(422).json({field:'time'});
     fields={call_time:time,preferred_minutes:mins};
   } else {
