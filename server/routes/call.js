@@ -37,7 +37,7 @@ router.post('/start', wrap(async (req, res) => {
     demoMode: demoMode(),
     suggestion: demoMode() ? first.suggest : null,
     llmError: first.llmError || null,
-    maxCallSeconds: config.behaviour.maxCallSeconds,
+    maxCallSeconds: user.mentor_step ? 300 : config.behaviour.maxCallSeconds,
     silenceEndMs: config.behaviour.silenceEndMs,
   });
 }));

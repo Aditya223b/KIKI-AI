@@ -1,3 +1,4 @@
+import mentor from './routes/mentor.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -22,6 +23,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '10mb' })); // room for base64 audio later
 
+app.use('/mentor-api',mentor);
 app.use('/internal/enrollment', workerJobs);
 // ---- API ----
 app.use('/api/status', statusRouter);
