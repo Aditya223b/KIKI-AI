@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { learnerId, replyToNote } from './bridge.js';
+import { learnerId, replyToNote, sendReplies } from './bridge.js';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deliverOutboxOnce } from './enrollment.js';
 
 test('learner IDs are stable across restarts and separate across chats', () => {
   const a = learnerId('installation secret', '123@lid');
@@ -9,22 +15,38 @@ test('learner IDs are stable across restarts and separate across chats', () => {
   assert.notEqual(a, learnerId('installation secret', '456@lid'));
 });
 
-test('Hi in a new chat plays the onboarding introduction', async () => {
-  const post = async path => {
-    assert.equal(path, 'user');
-    return { messages: [{ role: 'kiki', text: "What's your name?" }] };
+test('every message goes to the mentor journey and its replies come back unchanged', async () => {
+  const replies = [{ clip: '/mentor-voice/1-both.m4a', text: 'Q1' }];
+  const post = async (path, body) => {
+    assert.equal(path, 'whatsapp/message');
+    assert.deepEqual(body, { id: 'learner-1', text: 'Hindi', typed: false });
+    return { replies };
   };
-  assert.deepEqual(await replyToNote({ id: 'learner-1', text: 'Hi!' }, post), ["What's your name?"]);
+  assert.deepEqual(await replyToNote({ id: 'learner-1', text: 'Hindi', typed: false }, post), replies);
 });
 
-test('a first voice memo is processed and only Kiki replies are delivered', async () => {
-  const post = async (path, body) => {
-    if (path === 'user') return { messages: [{ role: 'kiki', text: 'Hello!' }] };
-    assert.deepEqual(body, { userId: 'learner-1', mode: 'chat', channel: 'whatsapp',
-      typed: false, text: 'My name is Priya', durationMs: 2000 });
-    return { messages: [{ role: 'user', text: body.text }, { role: 'kiki', text: 'Hi Priya!' }] };
+test('each reply is sent as a voice note (recorded clip, else TTS) and then its text', async () => {
+  const sent = [];
+  const deps = {
+    clip: async p => Buffer.from('clip:' + p),
+    post: async (path, body) => { assert.equal(path, 'tts'); return Buffer.from('tts:' + body.text); },
+    encode: async b => Buffer.from('ogg:' + b),
   };
-  assert.deepEqual(await replyToNote({ id: 'learner-1', typed: false, text: 'My name is Priya', durationMs: 2000 }, post), ['Hi Priya!']);
+  await sendReplies(async p => sent.push(p), [
+    { clip: '/mentor-voice/2-hi.m4a', text: 'Q2 text' },
+    { speak: 'வணக்கம்', text: 'Q2 ta' },
+    { text: 'link only' },
+  ], deps);
+  assert.deepEqual(sent.map(p => p.text ?? String(p.audio)), [
+    'ogg:clip:/mentor-voice/2-hi.m4a', 'Q2 text', 'ogg:tts:வணக்கம்', 'Q2 ta', 'link only']);
+  assert.ok(sent.filter(p => p.audio).every(p => p.ptt && p.mimetype === 'audio/ogg; codecs=opus'));
+});
+
+test('a voice note that cannot be made is skipped and the text still goes out', async () => {
+  const sent = [];
+  await sendReplies(async p => sent.push(p), [{ clip: '/x.m4a', text: 'Q3' }],
+    { clip: async () => { throw new Error('offline'); } });
+  assert.deepEqual(sent, [{ text: 'Q3' }]);
 });
 
 test('the voice worker sends mixed-language audio to Sarvam and reads its transcript', async t => {
@@ -41,22 +63,169 @@ test('the voice worker sends mixed-language audio to Sarvam and reads its transc
   assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg',3),'आज मेरा interview है।');
 });
 
-test('"Hi Kiki · CODE" records the entry code and plays the introduction', async () => {
-  for (const [text, code] of [['Hi Kiki · NIT2026', 'NIT2026'], ['hi kiki NIT2026!', 'NIT2026'], ['Hi Kiki, NIT 2026', 'NIT2026'], ['Hello Kiki: speak26', 'speak26']]) {
-    const calls = [];
-    const post = async (path, body) => {
-      calls.push([path, body]);
-      return path === 'user' ? { messages: [{ role: 'kiki', text: "What's your name?" }] } : {};
+test('"Hi Kiki · CODE" passes the entry code along; plain "Hi Kiki" and "Hi Priya" pass none', async () => {
+  const seen = [];
+  const post = async (_path, body) => { seen.push(body.code); return { replies: [] }; };
+  for (const text of ['Hi Kiki · NIT2026', 'hi kiki NIT2026!', 'Hi Kiki, NIT 2026', 'Hello Kiki: speak26', 'Hi Kiki', 'Hi Priya']) {
+    await replyToNote({ id: 'learner-1', text }, post);
+  }
+  assert.deepEqual(seen, ['NIT2026', 'NIT2026', 'NIT2026', 'speak26', undefined, undefined]);
+});
+
+// ---- The whole WhatsApp journey against a real Kiki server (no API keys: demo mode) ----
+
+const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server');
+const noServer = !existsSync(path.join(serverDir, 'node_modules')) && 'server dependencies are not installed';
+
+async function kikiServer(t) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'kiki-wa-test-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const env = { ...process.env, DATA_DIR: dataDir, PORT: String(port), KIKI_SIGNUP_PORT: String(port + 1),
+    KIKI_SIGNUP_HOST: '127.0.0.1', KIKI_PUBLIC_ORIGIN: `http://127.0.0.1:${port + 1}`,
+    KIKI_WORKER_TOKEN: 'test-worker-token', KIKI_LINK_SECRET: 'test-link-secret',
+    GEMINI_API_KEY: '', SARVAM_API_KEY: '', NODE_ENV: 'test' };
+  const child = spawn(process.execPath, ['index.js'], { cwd: serverDir, env, stdio: 'ignore' });
+  t.after(() => { child.kill(); rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`, site = `http://127.0.0.1:${port + 1}`;
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(site + '/mentor-api/session')).status) break; } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const post = async (p, body) => {
+    const r = await fetch(base + '/api/' + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(p + ' HTTP ' + r.status);
+    return r.json();
+  };
+  const worker = async (p, body) => {
+    const r = await fetch(base + '/internal/enrollment/' + p, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-worker-token' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(p + ' HTTP ' + r.status);
+    return r.status === 204 ? {} : r.json();
+  };
+  // A phone browser: keeps the cookie it is given.
+  const browser = () => {
+    let cookie = '';
+    return async (p, body) => {
+      const r = await fetch(site + p, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', cookie }, body: body && JSON.stringify(body) });
+      cookie = r.headers.get('set-cookie')?.split(';')[0] || cookie;
+      return [r.status, await r.json().catch(() => null)];
     };
-    assert.deepEqual(await replyToNote({ id: 'learner-1', text }, post), ["What's your name?"]);
-    assert.deepEqual(calls[1], ['user/source', { id: 'learner-1', code }]);
+  };
+  return { post, worker, browser, env };
+}
+
+const say = (post, id, text, typed = true) => replyToNote({ id, text, typed }, post);
+const texts = replies => replies.map(r => r.text).join('\n');
+const tokenIn = s => /[?&]wa=([\w.-]+)/.exec(s)?.[1];
+
+async function onboard(post, id, language = '1') {
+  await say(post, id, 'Hi Kiki · NIT2026');
+  await say(post, id, 'yes');
+  for (const answer of [language, '1', '2', '2']) await say(post, id, answer);
+  return say(post, id, 'skip');
+}
+
+test('a new learner is onboarded over WhatsApp with the five mentor questions', { skip: noServer }, async t => {
+  const { post } = await kikiServer(t);
+  const id = 'wa-learner-onboard-0001';
+  const intro = await say(post, id, 'Hi Kiki · NIT2026');
+  assert.match(texts(intro), /AI/);
+  assert.match(texts(intro), /18/);
+  assert.match(texts(await say(post, id, 'no')), /18/);
+  const q1 = await say(post, id, 'yes');
+  assert.equal(q1[0].clip, '/mentor-voice/1-both.m4a');
+  assert.match(q1[0].text, /2 English/);
+  const q2 = await say(post, id, 'Hindi', false); // a transcribed voice note
+  assert.equal(q2[0].clip, '/mentor-voice/2-hi.m4a');
+  const q3 = await say(post, id, '1');
+  assert.equal(q3[0].clip, '/mentor-voice/3-hi.m4a');
+  assert.equal((await say(post, id, '2'))[0].clip, '/mentor-voice/4-hi.m4a');
+  assert.equal((await say(post, id, '2'))[0].clip, '/mentor-voice/5-hi.m4a');
+  const done = texts(await say(post, id, 'skip'));
+  assert.match(done, /Ready\? Tap to talk to me 📞 http:\/\/127\.0\.0\.1:\d+\/mentor\?wa=/);
+  // Asking to talk later sends a fresh call link.
+  assert.match(texts(await say(post, id, 'call')), /Tap to talk to me 📞 .*\/mentor\?wa=/);
+});
+
+test('a learner who goes quiet resumes on the same question', { skip: noServer }, async t => {
+  const { post } = await kikiServer(t);
+  const id = 'wa-learner-resume-0001';
+  await say(post, id, 'Hi');
+  await say(post, id, 'yes');
+  await say(post, id, '2'); // English
+  const q2 = await say(post, id, '3'); // study → Q3
+  assert.equal(q2[0].clip, '/mentor-voice/3-en.m4a');
+  // Hours later: a greeting (with or without a code) repeats Q3 instead of answering it.
+  for (const hello of ['Hi Kiki', 'Hi Kiki · NIT2026', 'hello']) {
+    assert.equal((await say(post, id, hello))[0].clip, '/mentor-voice/3-en.m4a');
+  }
+  // An answer it cannot read is asked again, still on Q3.
+  const retry = await say(post, id, 'whenever');
+  assert.equal(retry.at(-1).clip, '/mentor-voice/3-en.m4a');
+  assert.equal((await say(post, id, '1'))[0].clip, '/mentor-voice/4-en.m4a');
+});
+
+test('a call link signs in only its own learner and expires', { skip: noServer }, async t => {
+  const { post, browser, env } = await kikiServer(t);
+  const linkA = tokenIn(texts(await onboard(post, 'wa-learner-iso-a-0001', '1')));
+  const linkB = tokenIn(texts(await onboard(post, 'wa-learner-iso-b-0001', '2')));
+  const phoneA = browser(), phoneB = browser();
+  const [okA, a] = await phoneA('/mentor-api/link', { token: linkA });
+  const [okB, b] = await phoneB('/mentor-api/link', { token: linkB });
+  assert.equal(okA, 200); assert.equal(okB, 200);
+  assert.equal(a.user.comfort_language, 'Hindi');
+  assert.equal(b.user.comfort_language, 'English');
+  assert.equal((await phoneA('/mentor-api/session'))[1].user.comfort_language, 'Hindi');
+  // Tampered, swapped and expired tokens are refused and sign nobody in.
+  const [, expiry, sig] = linkA.split('.');
+  const otherBody = linkB.split('.')[0];
+  process.env.DATA_DIR = env.DATA_DIR; process.env.KIKI_LINK_SECRET = env.KIKI_LINK_SECRET;
+  const { makeCallToken } = await import('../server/services/callLink.js');
+  const expired = makeCallToken('wa-learner-iso-a-0001', Date.now() - 2 * 60 * 60 * 1000);
+  for (const bad of [linkA.slice(0, -2) + 'xx', [otherBody, expiry, sig].join('.'), expired, '', 'nonsense']) {
+    const stranger = browser();
+    const [status, res] = await stranger('/mentor-api/link', { token: bad });
+    assert.equal(status, 401, bad);
+    assert.equal(res.error, 'link_expired');
+    assert.equal((await stranger('/mentor-api/session'))[1].step ?? 0, 0);
   }
 });
 
-test('plain "Hi Kiki" and "Hi Priya" record no entry code', async () => {
-  const seen = [];
-  const post = async (path, body) => { seen.push(path); return path === 'user' ? { messages: [{ role: 'kiki', text: 'Hello!' }] } : { messages: [] }; };
-  await replyToNote({ id: 'learner-1', text: 'Hi Kiki' }, post);
-  await replyToNote({ id: 'learner-1', text: 'Hi Priya' }, post);
-  assert.ok(!seen.includes('user/source'));
+test('after each call the progress card, plan link and payment link arrive on WhatsApp', { skip: noServer }, async t => {
+  const { post, worker, browser } = await kikiServer(t);
+  const id = 'wa-learner-call-0001';
+  const phone = browser();
+  await phone('/mentor-api/link', { token: tokenIn(texts(await onboard(post, id, '1'))) });
+  const drain = async () => {
+    const sent = [];
+    while (await deliverOutboxOnce({ request: worker, jidFor: l => (l === id ? '91999@s.whatsapp.net' : null),
+      send: async (jid, p) => sent.push([jid, p]) }));
+    assert.ok(sent.every(([jid]) => jid === '91999@s.whatsapp.net'));
+    return sent.map(([, p]) => p.text).join('\n');
+  };
+  assert.equal(await drain(), '');
+  const call = async () => {
+    const [, started] = await phone('/mentor-api/call/start', {});
+    assert.ok(started.callId, JSON.stringify(started));
+    await phone('/mentor-api/turn', { mode: 'call', callId: started.callId, text: 'Main dukaan mein kaam karta hoon', requestId: 'r' + Math.random() });
+    await phone('/mentor-api/call/end', { callId: started.callId });
+  };
+  await call();
+  const first = await drain();
+  assert.match(first, /📊/);
+  assert.match(first, /1 call\(s\) left/);
+  assert.match(first, /\/u\/[a-f0-9]{48}\?wa=/);
+  assert.match(first, /\/u\/[a-f0-9]{48}\/pay\?wa=/);
+  assert.match(first, /Tap to talk to me 📞 .*\/mentor\?wa=/);
+  // The plan and payment links sign in the same learner on a fresh phone.
+  const fresh = browser();
+  assert.equal((await fresh('/mentor-api/link', { token: tokenIn(/\/pay\?wa=[\w.-]+/.exec(first)[0]) }))[0], 200);
+  // The second call uses up the free trial: no call link, the payment link instead.
+  await call();
+  const second = await drain();
+  assert.match(second, /\/pay\?wa=/);
+  assert.doesNotMatch(second, /\/mentor\?wa=/);
+  const ask = texts(await say(post, id, 'call'));
+  assert.match(ask, /\/pay\?wa=/);
+  assert.doesNotMatch(ask, /\/mentor\?wa=/);
 });
