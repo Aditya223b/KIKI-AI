@@ -11,7 +11,7 @@ const router = Router();
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id);
 
 // A new user: Kiki introduces herself in two short voice notes and asks their name.
-function createWithGreeting(id) {
+export function createWithGreeting(id) {
   users.create(id);
   users.update(id, { onboarding_step: 'name' });
   for (const text of INTRO) messages.add({ userId: id, role: 'kiki', text, meta: { voice: true } });

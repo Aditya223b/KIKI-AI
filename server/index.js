@@ -13,10 +13,16 @@ import mapRouter from './routes/map.js';
 import adminRouter from './routes/admin.js';
 import ttsRouter from './routes/tts.js';
 
+import { landingServer } from './public.js';
+import { workerJobs } from './routes/enrollment.js';
+
+import { startContextIndex } from './services/context.js';
+startContextIndex();
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '10mb' })); // room for base64 audio later
 
+app.use('/internal/enrollment', workerJobs);
 // ---- API ----
 app.use('/api/status', statusRouter);
 app.use('/api/user', userRouter);
@@ -48,7 +54,11 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'server_error' });
 });
 
-app.listen(config.port, () => {
+if (process.env.KIKI_SIGNUP_PORT) {
+  landingServer(app).listen(Number(process.env.KIKI_SIGNUP_PORT),process.env.KIKI_SIGNUP_HOST || '127.0.0.1');
+}
+
+app.listen(config.port, process.env.KIKI_BIND_HOST || undefined, () => {
   const s = featureStatus();
   console.log(`KIKI listening on http://localhost:${config.port}`);
   console.log(`  db:  ${dbPath}`);

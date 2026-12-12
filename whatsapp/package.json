@@ -1,0 +1,16 @@
+{
+  "name": "kiki-whatsapp",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test",
+    "start": "node --env-file-if-exists=../.env index.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.1",
+    "ffmpeg-static": "5.3.0",
+    "pino": "10.4.0",
+    "qrcode-terminal": "0.12.0"
+  },
+  "private": true
+}

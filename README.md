@@ -206,3 +206,25 @@ Everything is stored in your own SQLite database (`DATA_DIR`). Chrome's speech r
 - Speech recognition is the browser's (Chrome). Sarvam speech-to-text would recognise learner speech better; only Sarvam's voice (text-to-speech) is built.
 - Real WhatsApp calling, scheduled daily calls and reminders, multi-user accounts and payments are out of scope for this prototype.
 - More language pairs, and open-source speech models to bring the cost per minute down.
+
+### Test on a real WhatsApp number
+
+The optional linked-device worker accepts incoming one-to-one text messages and voice notes of up to two minutes. Each sender gets a separate learner profile. This demo uses the unofficial Baileys client. Use a dedicated test number. Keep its login QR and session directory private.
+
+On this Mac, run `./whatsapp/local.command` in Terminal from the repository root. On a fresh checkout, install Node 22.13 or newer, run `npm ci --prefix server` and `npm ci --prefix whatsapp`, and configure the root `.env`. The launcher starts a loopback-only API on port 3087, uses Sarvam Saaras for WhatsApp transcription and Bulbul for replies, and uses the existing LLM settings. Set `SARVAM_API_KEY` on the API and worker. Browser calls retain browser speech recognition; the no-key browser demo uses browser speech synthesis.
+
+1. On the phone registered to Kiki’s number, open **WhatsApp → Linked devices → Link a device**. Scan the QR printed in the terminal.
+2. Wait for **Kiki is connected**. From another WhatsApp account, message Kiki **Hi**, then record a voice note answering her question. Text also works.
+3. Leave the terminal open during testing. Ctrl+C stops the demo. Relaunch to reuse the session. The local pairing and replay records live under `data/whatsapp/`, and learner data under `data/whatsapp-demo/`. A provider failure can result in a text reply.
+
+Alternatively, with Docker running, use `TTS_PROVIDER=sarvam docker compose --profile whatsapp up --build` and scan the worker’s QR. Compose keeps its own pairing state in a named volume. Run one worker per WhatsApp session. Learners only need Kiki’s number. This demo supports voice notes and replies in the same chat. Live WhatsApp calls and scheduled outbound reminders are outside this build.
+
+### Learner signup and cross-channel context
+
+The public landing page is https://kiki-language-practice.vercel.app. A learner enters an international WhatsApp number, consents to messages, and verifies a six-digit code. Verification creates a 30-day HTTP-only session for the same learner ID the worker uses in chat. First enrolment queues the introduction or resumes the learner’s open onboarding question. Later logins reuse the profile. The worker leases outbound jobs from SQLite and reuses their delivery identifiers on retries.
+
+The public listener uses `KIKI_SIGNUP_PORT`; the private worker/API listener uses `PORT`. The worker and API must share `KIKI_WORKER_TOKEN`. The Mac launcher sets these automatically and exposes signup on http://localhost:3086. For Compose, configure a random shared token in the root .env. Public ingress must point to the signup listener. Its API allowlist binds practice calls, turns and memory queries to the learner’s session. The Vercel rewrites are in `deploy/vercel/vercel.json`. For a static deployment, use the Vite dist output and mark the landing index with `<meta name="kiki-site" content="learners">` in the head.
+
+SQLite indexes accepted learner transcripts, including older chat and call messages. Each context detail retains its source message, exact supporting quote and timestamp via that message. A background job extracts details using the configured LLM and retries on provider failure. Call and chat prompts retrieve current details, recent turns and keyword-matched earlier transcripts. A newer value for the same detail supersedes the previous value in the profile; its source stays in the history. Resetting the learner’s messages removes their transcript index entries and derived details.
+
+Run `node --test server/test/signup-context.test.js whatsapp/bridge.test.js` for the enrolment, isolation, welcome and cross-channel regression tests.

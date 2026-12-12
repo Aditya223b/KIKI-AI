@@ -72,6 +72,7 @@ const sarvamKey = read('SARVAM_API_KEY');
 // a day and 3 a minute, so it's only worth it with billing turned on.
 const ttsRequested = read('TTS_PROVIDER').toLowerCase();
 const ttsProvider =
+  ttsRequested === 'elevenlabs' ? (read('ELEVENLABS_API_KEY') ? 'elevenlabs' : null) :
   ttsRequested === 'browser'
     ? null
     : ttsRequested === 'sarvam'
@@ -109,6 +110,8 @@ export const config = {
 
   tts: {
     provider: ttsProvider, // 'sarvam' | 'gemini' | null (browser voice)
+    elevenKey: read('ELEVENLABS_API_KEY'),
+    elevenVoice: read('ELEVENLABS_VOICE_ID') || 'JBFqnCBsd6RMkjVDRZzb',
     geminiKey: LLM_KEYS.gemini || null,
     geminiModel: read('GEMINI_TTS_MODEL') || 'gemini-3.8-flash-lite-tts',
     geminiVoice: read('GEMINI_TTS_VOICE') || 'Sulafat',
@@ -131,7 +134,7 @@ export function featureStatus() {
     // Speech recognition is the browser's. Kiki's voice: Sarvam / Gemini TTS when a key allows it.
     stt: 'browser',
     tts: config.tts.provider || 'browser',
-    ttsVoice: config.tts.provider === 'sarvam' ? config.sarvam.ttsSpeaker : config.tts.provider === 'gemini' ? config.tts.geminiVoice : null,
+    ttsVoice: config.tts.provider === 'elevenlabs' ? config.tts.elevenVoice : config.tts.provider === 'sarvam' ? config.sarvam.ttsSpeaker : config.tts.provider === 'gemini' ? config.tts.geminiVoice : null,
     sarvamKeySet: config.sarvam.enabled,
     demoMode: !config.llm.enabled,
     behaviour: { ...config.behaviour },

@@ -129,7 +129,7 @@ const providers = {
       {
         model: config.llm.model,
         max_tokens: maxTokens,
-        temperature,
+        ...(/^claude-haiku-5-5/.test(config.llm.model) ? {} : { temperature }),
         system,
         messages: alternate(messages).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
       },

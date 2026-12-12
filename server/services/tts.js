@@ -20,8 +20,8 @@ export function ttsInfo() {
   const provider = config.tts.provider;
   return {
     provider,
-    model: provider === 'sarvam' ? 'bulbul:v4-flash' : provider === 'gemini' ? config.tts.geminiModel : null,
-    voice: provider === 'sarvam' ? config.sarvam.ttsSpeaker : provider === 'gemini' ? config.tts.geminiVoice : null,
+    model: provider === 'elevenlabs' ? 'eleven_multilingual_v2' : provider === 'sarvam' ? 'bulbul:v4-flash' : provider === 'gemini' ? config.tts.geminiModel : null,
+    voice: provider === 'elevenlabs' ? config.tts.elevenVoice : provider === 'sarvam' ? config.sarvam.ttsSpeaker : provider === 'gemini' ? config.tts.geminiVoice : null,
     paused: Date.now() < pausedUntil,
   };
 }
@@ -116,6 +116,18 @@ async function sarvamTts(text) {
   }
 }
 
+async function elevenTts(text) {
+  const voice = encodeURIComponent(config.tts.elevenVoice);
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=pcm_24000`, {
+    method: 'POST',
+    headers: { 'xi-api-key': config.tts.elevenKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new LlmError('ElevenLabs HTTP ' + res.status, { status: res.status });
+  return wavFromPcm(Buffer.from(await res.arrayBuffer()), 24000);
+}
+
 function wavFromPcm(pcm, rate) {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0);
@@ -142,7 +154,7 @@ export async function synthesize(rawText) {
   if (!text) throw new LlmError('empty');
   const file = cachePath(text);
   const provider = config.tts.provider;
-  const model = provider === 'sarvam' ? 'bulbul:v4-flash' : config.tts.geminiModel;
+  const { model } = ttsInfo();
   if (fs.existsSync(file)) {
     recordTts({ provider, model, cacheHit: true });
     return file;
@@ -151,7 +163,8 @@ export async function synthesize(rawText) {
   const job = (async () => {
     const t0 = Date.now();
     try {
-      const audio = config.tts.provider === 'sarvam' ? await sarvamTts(text) : await geminiTts(text);
+      const generate = { elevenlabs: elevenTts, sarvam: sarvamTts, gemini: geminiTts }[provider];
+      const audio = await generate(text);
       fs.writeFileSync(file, audio);
       recordTts({ provider, model, chars: text.length });
       console.log(`[tts] ${config.tts.provider} · ${Date.now() - t0} ms · ${text.length} chars`);

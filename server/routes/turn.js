@@ -98,7 +98,7 @@ function nextOnboardingReplies(user, out, goalPhrase = null) {
 }
 
 // Level check answer (or "skip") → starting dial, then ask for the daily call time.
-async function finishLevel(user, spoken, out) {
+async function finishLevel(user, spoken, out, voiceNotesOnly) {
   const pair = publicUser(user).pair;
   let dial = 20;
   if (spoken !== null) {
@@ -107,6 +107,11 @@ async function finishLevel(user, spoken, out) {
   }
   // English speakers learning Hindi want to hear Hindi from the start (with English meanings).
   if (user.target_lang === 'Hindi' && user.mother_tongue === 'English') dial = Math.max(dial, 30);
+  if (voiceNotesOnly) {
+    users.update(user.id, { dial, onboarding_step: 'ready', onboarded: 1 });
+    out.push(kikiSays(user.id, firstRunSay.level(pair, dial) + ' Send me a voice note about something you want to practise.'));
+    return;
+  }
   users.update(user.id, { dial, onboarding_step: 'calltime' });
   out.push(kikiSays(user.id, `${firstRunSay.level(pair, dial)} ${firstRunSay.askTime(pair)}`, { chips: 'calltime' }));
 }
@@ -134,6 +139,7 @@ router.post('/', wrap(async (req, res) => {
   if (mode === 'call') return callTurn(req, res, user);
   if (mode !== 'chat') return res.status(400).json({ error: 'bad_mode' });
 
+  const voiceNotesOnly = req.body.channel === 'whatsapp';
   const out = [];
   let resultAction = null;
 
@@ -152,7 +158,7 @@ router.post('/', wrap(async (req, res) => {
   // ---- Tapped "Skip" on the level check, or a call-time chip ----
   if (level === 'skip' && onboardingStep(user) === 'level') {
     out.push(messages.add({ userId: user.id, role: 'user', text: 'Skip', meta: { voice: false } }));
-    await finishLevel(user, null, out);
+    await finishLevel(user, null, out, voiceNotesOnly);
     return res.json({ user: publicUser(users.get(user.id)), messages: out });
   }
   if (callTime !== undefined && onboardingStep(user) === 'calltime') {
@@ -176,7 +182,7 @@ router.post('/', wrap(async (req, res) => {
   }
 
   // ---- A voice note (already transcribed by the browser) ----
-  const spoken = String(text || '').trim().slice(0, 1000);
+  const spoken = String(text || '').trim();
   out.push(messages.add({
     userId: user.id, role: 'user', text: spoken || '…',
     meta: typed ? { voice: false, typed: true } : { voice: true, durationMs: Number(durationMs) || null },
@@ -198,9 +204,27 @@ router.post('/', wrap(async (req, res) => {
     return res.json({ user: publicUser(user), messages: out });
   }
 
+  // STT confirms receipt of words, but cannot assess how the microphone sounds.
+  if (voiceNotesOnly && /^(?:(?:hi|hey|hello)[,.! ]+)?(?:can you hear me|am i audible|is my (?:mic|microphone) (?:on|working))[?!. ]*$/i.test(spoken)) {
+    out.push(kikiSays(user.id, "Your message came through. I’m here."));
+    return res.json({user:publicUser(user),messages:out});
+  }
+
   const step = onboardingStep(user);
+  if (voiceNotesOnly && step !== 'ready' && guard.type !== 'blocked') {
+    const welcome = await brain.welcomeTurn(user);
+    if (welcome) {
+      if (welcome.pair) user = setPair(user, welcome.pair);
+      const goal = welcome.goal || user.goal;
+      const ready = Boolean(publicUser(user).pair && goal);
+      user = users.update(user.id, { name: welcome.name || user.name, goal,
+        onboarding_step: ready ? 'ready' : publicUser(user).pair ? 'goal' : 'language', onboarded: ready ? 1 : 0 });
+      out.push(kikiSays(user.id, welcome.reply));
+      return res.json({user:publicUser(user),messages:out});
+    }
+  }
   if (step === 'level') {
-    await finishLevel(user, spoken, out);
+    await finishLevel(user, spoken, out, voiceNotesOnly);
     return res.json({ user: publicUser(users.get(user.id)), messages: out });
   }
   if (step === 'calltime') {
@@ -268,6 +292,8 @@ router.post('/', wrap(async (req, res) => {
   const offer = messages.pendingOffer(user.id);
   if (offer && (isYes(spoken) || isNo(spoken))) {
     resultAction = answerOffer(user, offer, isYes(spoken) ? 'yes' : 'not_now', out);
+  } else if (voiceNotesOnly && isCallRequest(spoken)) {
+    out.push(kikiSays(user.id, "We can practise here with voice notes. What would you like to say?"));
   } else if (isCallRequest(spoken)) {
     out.push(offerCall(user.id, p));
   } else {
@@ -280,6 +306,8 @@ router.post('/', wrap(async (req, res) => {
     if (ai) {
       const w = applyTurnWords(user.id, user.target_lang, ai.target_words_user_used_correctly, ai.target_words_kiki_introduced);
       out.push(kikiSays(user.id, ai.reply, { recasts: ai.recasts, unlocked: w.unlocked }));
+    } else if (voiceNotesOnly) {
+      out.push(kikiSays(user.id, "I'm having trouble generating a reply right now. Try another voice note in a moment."));
     } else {
       out.push(kikiSays(user.id, say.letsCall(p)));
       out.push(offerCall(user.id, p));
@@ -315,7 +343,7 @@ async function callTurn(req, res, user) {
   if (call.ended_at) return res.status(409).json({ error: 'call_ended' });
   const pair = publicUser(user).pair;
   const dial = brain.callDial(call.id, user.dial);
-  const transcript = String(text || '').trim().slice(0, 1000);
+  const transcript = String(text || '').trim();
   const confidence = typeof sttConfidence === 'number' ? sttConfidence : null;
   const history = () => messages.listCall(call.id, 1000);
   const say = (reply, meta = {}) =>

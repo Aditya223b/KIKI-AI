@@ -194,8 +194,8 @@ export function sayTime(hhmm, mother = 'Hindi') {
 // ---------- What Kiki says in the first-time flow ----------
 
 export const INTRO = [
-  "Hi! I'm Kiki. Main ek dost hoon jiske saath aap nayi language bol-bol ke practise kar sakte ho. No scores, no judging, bas baatein!",
-  "Pehle, aapka naam kya hai? What's your name?",
+  "Hi, I’m Kiki, your language practice partner.",
+  "Send me a voice note. When would you like speaking to feel a little easier?",
 ];
 
 function motherOf(pair) {
