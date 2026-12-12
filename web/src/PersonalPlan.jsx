@@ -28,7 +28,6 @@ export function Allowance({bank,say=en=>en}) {
     <p>{say('Practised today','आज का अभ्यास')} · {duration(bank.todaySeconds)} / {duration(bank.dailyLimitSeconds)}</p>
     {bank.expiresAt && <p>{say('Ends','समाप्ति')} · {date(bank.expiresAt)}</p>}
     {bank.reason && <p role="status">{reasons[bank.reason]}</p>}
-    {bank.reason && bank.reason!=='daily_cap' && <p>{say('Plan purchases and minute top-ups are coming in the payment sprint.','अगले संस्करण में आप प्लान और अतिरिक्त मिनट खरीद सकेंगे।')}</p>}
   </section>;
 }
 export function ProgressCard({ card, say = (en) => en }) {
@@ -152,6 +151,8 @@ export default function PersonalPlan({ token }) {
           <section>
             <Allowance bank={data.allowance}/>
             {data.canPractise && !data.allowance.reason && <a className="plan-link" href="/mentor">Start practice</a>}
+            <p>Free trial: {data.allowance.trialLimit} calls up to {duration(data.allowance.trialSeconds)} each. Paid plans include a balance of practice minutes through the plan end date.</p>
+            {data.canPractise && <a className="plan-link" href={'/u/'+token+'/pay'}>Choose a plan or top up</a>}
             <h2>Your progress</h2>
             <dl>
               {[

@@ -141,3 +141,5 @@
   margin-top: 8px;
   font-weight: 600;
 }
+.checkout-option{display:flex;align-items:center;gap:12px;border:1px solid #d9d6e8;border-radius:12px;margin:8px 0;padding:14px;cursor:pointer}
+.checkout-option:has(input:checked){background:#f3f1ff;border-color:#3730a3}.checkout-option span{flex:1}.checkout-option input{accent-color:#3730a3}

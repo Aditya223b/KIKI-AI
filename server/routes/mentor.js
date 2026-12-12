@@ -6,6 +6,7 @@ import { generateJSON } from '../services/llm.js';
 import { estimateTargetShare, dialFromShare, parseCallTime } from '../services/firstRun.js';
 import { publicUser } from '../services/userView.js';
 import { checkGuardrails, LINES } from '../services/guardrails.js';
+import checkout from './checkout.js';
 import call from './call.js';
 import turn from './turn.js';
 import tts from './tts.js';
@@ -94,6 +95,7 @@ export function deadline(text,base=today()) {
   return {deadline_date:new Date(Date.parse(base)+days*86400000).toISOString().slice(0,10),plan_length_days:Math.max(1,days)};
 }
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
+router.use('/plans/:token/checkout',checkout);
 router.post('/answer',async(req,res,next)=>{
  try {
   const u=req.mentor,b=req.body,step=u.mentor_step,text=String(b.text||'').trim().slice(0,1500);

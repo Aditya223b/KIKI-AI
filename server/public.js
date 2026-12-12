@@ -1,3 +1,4 @@
+import { paymentEvents } from './routes/checkout.js';
 import mentor from './routes/mentor.js';
 import express from 'express';
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ export function landingServer(app) {
     if (req.method === 'POST' && req.headers.origin && !origins.includes(req.headers.origin)) return res.sendStatus(403);
     next();
   });
+  site.post('/mentor-api/payment-events', paymentEvents);
   site.use('/mentor-api',mentor);
   site.use('/signup',express.json({limit:'4kb'}),enrollment);
   site.use('/api',express.json({limit:'64kb'}),(req,res,next) => {
@@ -34,7 +36,7 @@ export function landingServer(app) {
     app.handle(req,res,next);
   });
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
-  site.get(['/','/practice','/mentor','/u/:token'],(req,res)=>{
+  site.get(['/','/practice','/mentor','/u/:token','/u/:token/pay'],(req,res)=>{
     if (req.path==='/practice' && !session(req)) return res.redirect('/');
     res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(config.webDist,'index.html'),'utf8')
       .replace('<head>', '<head><meta name="kiki-site" content="learners">'));

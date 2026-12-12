@@ -1,3 +1,4 @@
+import { paymentEvents } from './routes/checkout.js';
 import mentor from './routes/mentor.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import { startContextIndex } from './services/context.js';
 startContextIndex();
 const app = express();
 app.disable('x-powered-by');
+app.post('/mentor-api/payment-events',paymentEvents);
 app.use(express.json({ limit: '10mb' })); // room for base64 audio later
 
 app.use('/mentor-api',mentor);

@@ -1,0 +1,8 @@
+{
+  "goal": {"rupees":199,"minutesPerDay":10},
+  "week": {"label":"1 week","days":7,"rupees":149,"minutes":70},
+  "month": {"label":"1 month","days":30,"rupees":249,"minutes":300},
+  "two_months": {"label":"2 months","days":60,"rupees":449,"minutes":600},
+  "three_months": {"label":"3 months","days":90,"rupees":599,"minutes":900},
+  "topup": {"label":"Minute top-up","rupees":49,"minutes":30}
+}
