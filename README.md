@@ -228,3 +228,11 @@ The public listener uses `KIKI_SIGNUP_PORT`; the private worker/API listener use
 SQLite indexes accepted learner transcripts, including older chat and call messages. Each context detail retains its source message, exact supporting quote and timestamp via that message. A background job extracts details using the configured LLM and retries on provider failure. Call and chat prompts retrieve current details, recent turns and keyword-matched earlier transcripts. A newer value for the same detail supersedes the previous value in the profile; its source stays in the history. Resetting the learner’s messages removes their transcript index entries and derived details.
 
 Run `node --test server/test/signup-context.test.js whatsapp/bridge.test.js` for the enrolment, isolation, welcome and cross-channel regression tests.
+
+### Sprint 1 · mentor QR entry
+
+Open `/mentor` (or `/?src=NIT2026`) for the phone-friendly browser demo. The printable QR is `/mentor-qr.png`. WhatsApp verification stays on the untagged public landing page. No phone number is collected in mentor mode. The adult declaration creates an anonymous, cookie-bound learner. The five answers and current step are persisted in SQLite; refresh resumes on the same browser. Clearing cookies starts a new learner.
+
+Hindi and English prompts have tap-to-hear playback. Other comfort languages use bilingual prompts. The mic transcribes into an editable answer; buttons and typing work without browser speech services. The day sample sets the initial English dial using the existing target-word heuristic. Skipping it uses 20%. Goal buttons work offline from providers. Free answers use the configured model or the keyword fallback. `NIT2026` and `SPEAK26` identify demo partners; unknown codes are organic. The invite opens the existing browser call. Completing the finale plan, progress, minutes and purchase journey is a later sprint.
+
+Run `node --test server/test/mentor.test.js` for the no-key acceptance test. With Docker, open `http://localhost:3000/mentor` after `docker compose up --build`.

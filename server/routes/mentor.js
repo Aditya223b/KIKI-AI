@@ -67,6 +67,10 @@ async function goalCategory(text,choice) {
 function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 export function deadline(text,base=today()) {
   let s=text.toLowerCase().replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
+  const numberWords={one:1,two:2,three:3,five:5,seven:7,ten:10,fifteen:15,twenty:20,thirty:30,'एक':1,'दो':2,'तीन':3,'सात':7,'दस':10,'पंद्रह':15,'तीस':30};
+  for(const [word,n] of Object.entries(numberWords)) s=s.replace(new RegExp('(?:^|\\s)'+word+'(?=\\s)','gu'),' '+n);
+  const period=s.match(/(\d+)\s*(weeks?|months?|हफ्ते|हफ़्ते|सप्ताह|महीन[ेा])/u);
+  if(period) s=s.replace(period[0],Number(period[1])*(/month|महीन/.test(period[2])?30:7)+' days');
   let days=/tomorrow|कल/.test(s)?1:/next week|अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह/.test(s)?7:Number(s.match(/(\d{1,3})\s*(?:days?|दिन)/)?.[1]);
   const iso=s.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
   if(iso){const d=Date.parse(iso);if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==iso)return null;days=(d-Date.parse(base))/86400000;}
@@ -89,6 +93,7 @@ router.post('/answer',async(req,res,next)=>{
     fields={goal_text:text,goal:text,goal_category:await goalCategory(text,b.choice)};
   } else if(step===3){
     fields=b.noDeadline && [7,15,21,30].includes(b.days)?{deadline_date:null,plan_length_days:b.days}:deadline(text);
+    if(fields && /no deadline|no date|कोई तारीख़? नहीं|समय सीमा नहीं/i.test(text)) fields.deadline_date=null;
     if(!fields) return res.status(422).json({field:'deadline'});
   } else if(step===4){
     const normalized=text.replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
@@ -117,5 +122,6 @@ router.use((req,res,next)=>{
   if(req.mentor.mentor_step!==6) return res.sendStatus(409);
   req.body={...req.body,userId:req.mentor.id};next();
 });
-router.use('/call',call);router.use('/turn',turn);router.use('/tts',tts);router.use('/status',status);
+router.use('/call',call);
+router.use('/turn',(req,res,next)=>req.body.mode==='call'?next():res.sendStatus(400),turn);router.use('/tts',tts);router.use('/status',status);
 export default router;
