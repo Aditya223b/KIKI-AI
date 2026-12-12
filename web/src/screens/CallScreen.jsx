@@ -9,6 +9,7 @@ import * as player from '../voice/player.js';
 import { browserSttSupported } from '../voice/browserStt.js';
 import { isAndroid, openMic } from '../voice/recorder.js';
 import { listenForTurn } from '../voice/turn.js';
+import { serverSttReady, transcribeTurn } from '../voice/serverStt.js';
 import { localize } from '../mentorI18n.js';
 
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
@@ -137,6 +138,7 @@ export default function CallScreen({ user, onEnded }) {
   const [lang, setLang] = useState(langs[0]);
 
   const confirmTyping = useRef(null);
+  const [recordingTurn, setRecordingTurn] = useState(false);
   const runToken = useRef(null); // only the current run of the call loop may act
   const callRef = useRef(null); // { callId, maxCallSeconds, silenceEndMs, startedAtMs }
   const micRef = useRef(null);
@@ -221,7 +223,21 @@ export default function CallScreen({ user, onEnded }) {
       if (!live()) return mic?.close();
       micRef.current = mic;
 
-      if(mentor && !voiceAvailable) {
+      // No browser recognition: record each turn and have the server transcribe it.
+      let serverStt = false;
+      const useServerStt = async () => {
+        if (!mentor || !(await serverSttReady())) return false;
+        try {
+          micRef.current ??= await openMic();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      if (mentor && !voiceAvailable) serverStt = await useServerStt();
+      if (!live()) return micRef.current?.close();
+
+      if(mentor && !voiceAvailable && !serverStt) {
         setPhase('confirmTyping');
         await new Promise(resolve=>{confirmTyping.current=resolve;});
         confirmTyping.current=null;
@@ -285,13 +301,21 @@ export default function CallScreen({ user, onEnded }) {
           silenceEndMs: start.silenceEndMs,
           onLevel: setLevel,
           onInterim: setInterim,
+        }) : serverStt ? listenForTurn({
+          mic: micRef.current,
+          silenceEndMs: start.silenceEndMs,
+          record: true,
+          useStt: false,
+          onLevel: setLevel,
         }) : { done: input, abort: () => resolveInput({aborted:true}), heard: () => false };
+        setRecordingTurn(serverStt);
         listenerRef.current = listener;
         // Silence handling: no sound at all for 6 s → a gentle prompt.
         const silenceTimer =
-          voiceAvailable && silenceStage < 2 ? setTimeout(() => !listener.heard() && listener.abort('silence'), SILENCE_PROMPT_MS) : null;
+          (voiceAvailable || serverStt) && silenceStage < 2 ? setTimeout(() => !listener.heard() && listener.abort('silence'), SILENCE_PROMPT_MS) : null;
         const turn = await Promise.race([listener.done,input]);
         typedTurn.current = null;
+        setRecordingTurn(false);
         if (turn.typed) listener.abort();
         clearTimeout(silenceTimer);
         listenerRef.current = null;
@@ -299,8 +323,28 @@ export default function CallScreen({ user, onEnded }) {
         if (!live()) return;
         if (mentor && turn.error && turn.error !== 'no-speech') {
           voiceAvailable = false;
-          addCaption({id:Date.now(),role:'system',text:'Voice recognition is unavailable. Type your reply below to continue.'});
+          serverStt = await useServerStt();
+          if (!live()) return;
+          addCaption({id:Date.now(),role:'system',text:serverStt ? 'Kiki will now record your replies. Speak, then pause or tap Done talking.' : 'Voice recognition is unavailable. Type your reply below to continue.'});
           continue;
+        }
+        // A recorded turn: the server turns it into text (Sarvam).
+        if (serverStt && !turn.typed && !turn.aborted && turn.audioBlob) {
+          setPhase('thinking');
+          try {
+            turn.text = await transcribeTurn(turn.audioBlob, start.callId);
+          } catch (e) {
+            if (!live()) return;
+            if (e.status === 409) return endRef.current('closed');
+            serverStt = false;
+            addCaption({id:`v-${Date.now()}`,role:'system',text:'Voice replies are unavailable right now. Type your reply below to continue.'});
+            continue;
+          }
+          if (!live()) return;
+          if (!turn.text) {
+            addCaption({id:`v-${Date.now()}`,role:'system',text:'Kiki didn’t catch that. Say it again, or type your reply.'});
+            continue;
+          }
         }
         if (turn.error === 'not-allowed' || turn.error === 'service-not-allowed') {
           setError('Microphone blocked. Allow mic access for this site, then call again.');
@@ -552,7 +596,7 @@ export default function CallScreen({ user, onEnded }) {
       </form>}
       {/* Controls */}
       <div className="flex flex-col items-center gap-3 px-6 pb-8" style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}>
-        {phase === 'listening' && interim && (
+        {phase === 'listening' && (interim || recordingTurn) && (
           <button
             type="button"
             onClick={() => listenerRef.current?.finishNow()}

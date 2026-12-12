@@ -16,6 +16,7 @@ import { allowance } from '../services/minutesBank.js';
 import { sourceFor } from '../services/source.js';
 import { readCallToken } from '../services/callLink.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
+import { config } from '../config.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -168,6 +169,26 @@ router.post('/answer',async(req,res,next)=>{
 router.use((req,res,next)=>{
   if(req.mentor.mentor_step!==6) return res.sendStatus(409);
   req.body={...req.body,userId:req.mentor.id};next();
+});
+// Server speech-to-text for phones whose browser has no speech recognition (iPhone Safari
+// without dictation, some Android browsers): the call screen records each turn and sends it
+// here. Only during the learner's own open call, and only when Sarvam is configured.
+router.get('/stt',(req,res)=>res.sendStatus(config.sarvam.enabled?204:503));
+router.post('/stt',express.raw({type:['audio/*','video/webm','video/mp4','application/octet-stream'],limit:'3mb'}),async(req,res,next)=>{
+  try {
+    if(!config.sarvam.enabled) return res.sendStatus(503);
+    const open=db.prepare('SELECT 1 FROM calls WHERE id=? AND user_id=? AND ended_at IS NULL').get(String(req.query.callId||''),req.mentor.id);
+    if(!open) return res.sendStatus(409);
+    if(!Buffer.isBuffer(req.body)||req.body.length<200) return res.json({text:''});
+    const type=String(req.headers['content-type']||'audio/webm').split(';')[0];
+    const form=new FormData();
+    form.append('file',new Blob([req.body],{type}),'turn.'+(type.includes('mp4')||type.includes('m4a')?'m4a':type.includes('ogg')?'ogg':type.includes('wav')?'wav':'webm'));
+    form.append('model','saaras:v4');
+    form.append('mode','codemix');
+    const r=await fetch('https://api.sarvam.ai/speech-to-text',{method:'POST',body:form,headers:{'api-subscription-key':config.sarvam.apiKey},signal:AbortSignal.timeout(30000)});
+    if(!r.ok){ console.warn('Sarvam speech-to-text HTTP',r.status); return res.sendStatus(502); }
+    res.json({text:String((await r.json()).transcript||'').trim().slice(0,1500)});
+  } catch(e){ next(e); }
 });
 router.use('/call',call);
 router.use('/turn',(req,res,next)=>req.body.mode==='call'?next():res.sendStatus(400),turn);router.use('/tts',tts);router.use('/status',status);
