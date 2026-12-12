@@ -14,6 +14,7 @@ import status from './status.js';
 
 import { allowance } from '../services/minutesBank.js';
 import { sourceFor } from '../services/source.js';
+import { readCallToken } from '../services/callLink.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
@@ -56,6 +57,18 @@ router.get('/partners/:code',(req,res)=>{
     (SELECT count(*) FROM calls c JOIN users v ON v.id=c.user_id WHERE v.source_code=? AND c.ended_at IS NOT NULL) calls
     FROM users WHERE source_code=?`).get(partner.code,partner.code);
   res.json({...partner,...counts});
+});
+// A signed WhatsApp link opens this browser as that learner: the token becomes a session cookie.
+router.post('/link',(req,res)=>{
+  const id=readCallToken(req.body?.token);
+  const learner=id && users.get(id);
+  if(!learner || !learner.mentor_step) return res.status(401).json({error:'link_expired'});
+  const key=randomBytes(32).toString('hex'), age=30*86400000;
+  db.transaction(()=>{
+    db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+  })();
+  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).json(snapshot(learner));
 });
 router.post('/begin',(req,res)=>{
   const existing=current(req);

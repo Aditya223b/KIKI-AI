@@ -5,6 +5,7 @@ import {ProgressCard,Allowance} from './PersonalPlan.jsx';
 import CallScreen from './screens/CallScreen.jsx';
 import copy from './mentorQuestions.json';
 import {sayFor,startLine} from './mentorI18n.js';
+import {signInFromLink,expiredLink} from './waLink.js';
 import './mentor.css';
 
 const languages=['Hindi','English','Tamil','Telugu','Other'];
@@ -26,7 +27,10 @@ export default function Mentor(){
   // Optional intro clip: shown only once it loads, silently skipped if the file is missing.
   const [intro,setIntro]=useState('loading');
   const recorder=useRef(null),lock=useRef(false);
-  async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
+  async function load(){
+    try{const linked=await signInFromLink();setState(linked||await request('session'));setError('');}
+    catch(e){if(e.linkExpired){setError(expiredLink);try{setState(await request('session'));}catch{}}else setError('Couldn’t connect. Tap to retry.');}
+  }
   useEffect(()=>{load();return()=>{recorder.current?.abort();questionAudio.current?.pause();};},[]);
   const step=state?.step||1, user=state?.user,lang=user?.comfort_language;
   const say=sayFor(lang);
