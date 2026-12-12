@@ -1,0 +1,44 @@
+// After a browser call, Kiki follows up on WhatsApp with the progress card (as text),
+// the plan link and the checkout link. Messages wait in wa_outbox until the WhatsApp
+// worker claims them (see /internal/enrollment/outbox in routes/enrollment.js).
+import { db, users } from '../db.js';
+import { onCallFinished } from './finishCall.js';
+import { latestProgress } from './mentorPlan.js';
+import { allowance } from './minutesBank.js';
+import { callLink, planLink, payLink } from './callLink.js';
+
+db.exec(`CREATE TABLE IF NOT EXISTS wa_outbox (
+  id INTEGER PRIMARY KEY, learner TEXT NOT NULL, payload TEXT NOT NULL,
+  available INTEGER NOT NULL, expires INTEGER NOT NULL, lease TEXT
+)`);
+
+const minutes = (s) => (s < 60 ? s + ' sec' : Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' sec' : ''));
+
+// The follow-up for one learner, as WhatsApp replies ({ text }).
+export function followUp(user) {
+  const card = latestProgress(user);
+  if (!card) return [];
+  const bank = allowance(user);
+  const lines = ['📊 Your call: ' + minutes(card.seconds)];
+  if (card.phrases.length) lines.push('You said: ' + card.phrases.map((p) => '“' + p + '”').join(', '));
+  else lines.push('No spoken phrase was recorded this time. Speak your lines aloud next time to earn them.');
+  if (card.newPhrase) lines.push('New phrase: “' + card.newPhrase + '”');
+  if (card.dial) lines.push('English dial: ' + card.dial.before + '% → ' + card.dial.after + '%');
+  lines.push(bank.mode === 'trial' ? 'Free trial: ' + bank.trialCallsLeft + ' call(s) left' : 'Minutes left: ' + minutes(bank.balanceSeconds));
+  const replies = [{ text: lines.join('\n') }, { text: '📅 Your plan: ' + planLink(user.id, card.planUrl) }];
+  const exhausted = bank.reason && bank.reason !== 'daily_cap';
+  replies.push({ text: (exhausted ? 'You’ve used your practice minutes. Choose a plan to keep practising: ' : '💳 Plans and minutes: ') + payLink(user.id, card.planUrl) });
+  if (!bank.reason) replies.push({ text: 'Next practice? Tap to talk to me 📞 ' + callLink(user.id) });
+  return replies;
+}
+
+export function queueFollowUp(user) {
+  if (!db.prepare('SELECT 1 FROM wa_learners WHERE learner=?').get(user.id)) return 0;
+  const now = Date.now();
+  const add = db.prepare('INSERT INTO wa_outbox(learner,payload,available,expires) VALUES (?,?,?,?)');
+  const replies = followUp(users.get(user.id));
+  for (const reply of replies) add.run(user.id, JSON.stringify(reply), now, now + 86400000);
+  return replies.length;
+}
+
+onCallFinished((user) => queueFollowUp(user));
