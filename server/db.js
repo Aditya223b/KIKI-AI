@@ -242,9 +242,6 @@ export const memory = {
         now(),
       );
     }
-    db.prepare(
-      'DELETE FROM memory_facts WHERE user_id = ? AND id NOT IN (SELECT id FROM memory_facts WHERE user_id = ? ORDER BY id DESC LIMIT 40)',
-    ).run(userId, userId);
   }),
 };
 

@@ -2,9 +2,11 @@
 import { Router } from 'express';
 import { users, messages, calls } from '../db.js';
 import { config } from '../config.js';
-import { greeting, demoMode, forgetCall } from '../services/brain.js';
-import { buildRecap, postRecap } from '../services/recap.js';
+import { greeting, demoMode } from '../services/brain.js';
+import { finishCall } from '../services/finishCall.js';
 import { publicUser } from '../services/userView.js';
+
+import { startExercise } from '../services/mentorCall.js';
 
 const router = Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -21,6 +23,12 @@ router.post('/start', wrap(async (req, res) => {
   const pu = publicUser(user);
   if (!pu.pair) return res.status(409).json({ error: 'not_onboarded' });
 
+  if (user.mentor_step === 6) {
+    const start=startExercise.immediate(user);
+    if (start.blocked) return res.status(409).json({error:start.blocked.reason,allowance:start.blocked});
+    return res.json({ ...start, user: pu, dial: user.dial, demoMode: demoMode(),
+      silenceEndMs: config.behaviour.silenceEndMs });
+  }
   calls.closeOpen(user.id);
   const call = calls.create(user.id);
   // Kiki speaks first: an LLM greeting (using what she remembers), or the demo script's opener.
@@ -37,7 +45,7 @@ router.post('/start', wrap(async (req, res) => {
     demoMode: demoMode(),
     suggestion: demoMode() ? first.suggest : null,
     llmError: first.llmError || null,
-    maxCallSeconds: config.behaviour.maxCallSeconds,
+    maxCallSeconds: user.mentor_step ? 300 : config.behaviour.maxCallSeconds,
     silenceEndMs: config.behaviour.silenceEndMs,
   });
 }));
@@ -50,27 +58,8 @@ router.post('/end', (req, res) => {
   const call = ownCall(user, req.body?.callId);
   if (!call) return res.status(404).json({ error: 'call_not_found' });
 
-  const alreadyEnded = Boolean(call.ended_at);
-  const ended = calls.end(call.id);
-  forgetCall(call.id);
-  const durationSec = Math.max(0, Math.round((Date.parse(ended.ended_at) - Date.parse(ended.started_at)) / 1000));
-  let log = null;
-  let recap = null;
-  if (!alreadyEnded) {
-    recap = buildRecap({ user, call: ended, durationSec });
-    log = recap
-      ? postRecap(user.id, recap)
-      : messages.add({
-          userId: user.id,
-          callId: call.id,
-          role: 'kiki',
-          text: 'Voice call',
-          kind: 'system',
-          meta: { callLog: { durationSec, turns: calls.kikiTurns(call.id) } },
-        });
-  }
-
-  res.json({ durationSec, recap, messages: log ? [log] : [], user: publicUser(users.get(user.id)) });
+  const result=finishCall(user,call);
+  res.json({...result,user:publicUser(users.get(user.id))});
 });
 
 export default router;

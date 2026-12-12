@@ -1,4 +1,5 @@
 // Kiki's replies on a call: the LLM when a key is set, otherwise the demo script.
+import { recall } from './context.js';
 import { config } from '../config.js';
 import { messages, memory, words } from '../db.js';
 import { generateJSON } from './llm.js';
@@ -41,21 +42,10 @@ function memoryFacts(list) {
     .slice(0, 3);
 }
 
-// A friend keeps the conversation going: if the reply ends on a statement, add the follow-up
-// question the model gave (it sometimes forgets to put it in the reply itself).
-function withFollowUp(reply, question, ending) {
-  if (!reply || ending || /[?？]/.test(reply)) return reply;
-  const q = String(question || '').trim();
-  if (!q) return reply;
-  const asked = /[?？]$/.test(q) ? q : `${q}?`;
-  return `${reply.replace(/\s+$/, '')}${/[.!।]$/.test(reply.trim()) ? '' : '.'} ${asked}`;
-}
-
 // Make the model's JSON safe to use whatever it returned.
 function normalise(json, raw) {
   let reply = typeof json?.reply === 'string' ? json.reply.trim() : '';
   if (!reply && raw && !raw.trim().startsWith('{')) reply = raw.trim(); // plan: fall back to the raw text
-  reply = withFollowUp(reply, json?.follow_up_question, Boolean(json?.call_should_end) || Boolean(json?.self_harm_risk));
   return {
     reply: reply.slice(0, 500),
     recasts: (Array.isArray(json?.recasts) ? json.recasts : [])
@@ -92,7 +82,7 @@ async function askLlm({ user, callId, dial, purpose, extraUserLine }) {
   // Corrections in every reply feel like a teacher: if the last one corrected, this one won't.
   const lastKiki = [...recent].reverse().find((m) => m.role === 'kiki');
   const justCorrected = lastKiki?.meta?.recasts?.length > 0;
-  const system = buildKikiPrompt({ user, dial, memoryFacts: facts, knownWords: words.known(user.id), subjects: memory.subjects(user.id) });
+  const system = buildKikiPrompt({ user, dial, memoryFacts: facts, knownWords: words.known(user.id), subjects: memory.subjects(user.id) }) + recall(user.id,recent.at(-1)?.text);
   const history = recent.map((m) => ({ role: m.role === 'user' ? 'user' : 'kiki', text: m.text }));
   // The note goes on the newest message: models follow it far more reliably there than in the prompt.
   const last = history[history.length - 1];
@@ -101,7 +91,7 @@ async function askLlm({ user, callId, dial, purpose, extraUserLine }) {
   }
   if (extraUserLine) history.push({ role: 'user', text: extraUserLine(facts) });
   try {
-    const { json, raw } = await generateJSON({ system, messages: history, schema: KIKI_SCHEMA, purpose, maxTokens: 400 });
+    const { json, raw } = await generateJSON({ system, messages: history, schema: KIKI_SCHEMA, purpose, maxTokens: 950 });
     const out = normalise(json, raw);
     if (!out.reply) return fallback(user, 'error');
     memory.add(user.id, out.new_memory_facts, callId);
@@ -134,12 +124,13 @@ export function forgetCall(callId) {
 // Reply to a WhatsApp-style voice note in the chat (after onboarding, with a key).
 export async function chatReply({ user }) {
   if (demoMode()) return null;
-  const facts = memory.list(user.id);
-  const system =
-    buildKikiPrompt({ user, dial: user.dial, memoryFacts: facts, knownWords: words.known(user.id), subjects: memory.subjects(user.id) }) +
-    '\n\nYou are replying to a voice note in a WhatsApp chat (not a call). Keep it to 1-2 short sentences. call_should_end is always false.';
-  // Recent voice notes AND recent call turns, so Kiki remembers what you just talked about on the call.
   const recent = messages.listRecentTalk(user.id, 14);
+  const latest = recent.at(-1)?.text || '';
+  const phraseOnly = /\b(?:only|just)\s+(?:one|a|the|my)?\s*(?:opening |first |short |single )?(?:line|phrase|sentence)\b/i.test(latest);
+  const system = buildKikiPrompt({user, dial:user.dial, memoryFacts:memory.list(user.id), knownWords:words.known(user.id), subjects:memory.subjects(user.id)})
+    + recall(user.id,latest)
+    + '\nThis is a WhatsApp voice note. Follow their requested pace and language. For role-play, speak your part and wait. A closing needs no new exercise.'
+    + (phraseOnly ? '\nFor THIS turn put only the requested example sentence in reply, in the target language. No greeting, translation, praise, acknowledgment, repeat-after-me or follow-up. Leave follow_up_question empty.' : '');
   const history = recent.map((m) => ({ role: m.role === 'user' ? 'user' : 'kiki', text: m.text }));
   // Same as on calls: never correct two voice notes in a row.
   const lastKiki = [...recent].reverse().find((m) => m.role === 'kiki');
@@ -148,8 +139,13 @@ export async function chatReply({ user }) {
     last.text += '\n\n(Note for Kiki: you corrected them last time, so this reply must have NO correction and recasts: []. Just react and chat.)';
   }
   try {
-    const { json, raw } = await generateJSON({ system, messages: history, schema: KIKI_SCHEMA, purpose: 'voice note reply', maxTokens: 400 });
+    const { json, raw } = await generateJSON({ system, messages: history, schema: KIKI_SCHEMA, purpose: 'voice note reply', maxTokens: 950 });
     const out = normalise(json, raw);
+    if (phraseOnly && !out.self_harm_risk) {
+      // When the model frames a quoted practice line with coaching, play the line itself.
+      const quoted = [...out.reply.matchAll(/["“]([^"”]+)["”]/g)];
+      if (quoted.length === 1) out.reply = quoted[0][1].trim();
+    }
     if (!out.reply) return null;
     memory.add(user.id, out.new_memory_facts);
     return out;
@@ -283,4 +279,29 @@ Respond ONLY with JSON: {"share": 0.0}`,
   } catch {
     return null;
   }
+}
+
+// Generate the first practice turn and update only the profile fields the learner supplied.
+export async function welcomeTurn(user) {
+  if (demoMode()) return null;
+  const recent = messages.listRecentTalk(user.id, 12);
+  const system = `You are Kiki, an AI language practice partner listening on WhatsApp. Write one warm voice note, usually under 35 words.
+Use the language the learner is using until they tell you a preference. No obligatory Hindi narration or repeated translations.
+For a mic check, confirm receipt ("Your message came through.") and pause. Never assess audio clarity. For uncertainty or embarrassment, acknowledge what specifically feels hard.
+Acknowledge a correction without defending the old assumption. If they ask for practice, start it with a line they can actually use.
+Respect the time they have and their requested language. If they want to stop, close gently. Ask at most one relevant question. When giving a requested example, stop after the example.
+Learn their target language and practical goal from the conversation; only ask if needed. Their name, profession and level are optional.
+Do not claim to hear tone, pronunciation or background sounds. You have a transcript. Do not invent a language goal, name, or profession.
+Return ONLY JSON {"reply":"spoken words","name":"","pair":"","goal":""}. Fields are updates based on what the learner actually says.
+Use hi-en when learning English or en-hi when learning Hindi. Empty strings mean unknown or unchanged.
+Saved profile: ${JSON.stringify({name:user.name,target:user.target_lang,goal:user.goal})}`;
+  try {
+    const {json} = await generateJSON({system, messages:recent.map(m=>({role:m.role,text:m.text})),
+      schema:{type:'object',properties:Object.fromEntries(['reply','name','pair','goal'].map(k=>[k,{type:'string'}])),required:['reply','name','pair','goal']},
+      purpose:'WhatsApp welcome',maxTokens:650});
+    if (!json || typeof json.reply !== 'string' || !json.reply.trim()) return null;
+    return {reply:json.reply.trim().slice(0,500), pair:['hi-en','en-hi'].includes(json.pair)?json.pair:null,
+      name:typeof json.name==='string' && /^[\p{L}\p{M}' -]{2,30}$/u.test(json.name.trim()) ? json.name.trim() : null,
+      goal:typeof json.goal==='string'?json.goal.trim().slice(0,120):null};
+  } catch { return null; }
 }

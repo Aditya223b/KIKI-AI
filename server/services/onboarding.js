@@ -68,6 +68,8 @@ export function detectPair(text, sttLang) {
       if (isHindi(dir[1]) && !isHindi(dir[2])) return 'hi-en';
     }
     // "I speak English and want to learn Hindi" vs "Main Hindi bolta hoon, English seekhni hai"
+    const target = norm(text).match(/\b(?:learn|practi[cs]e|improve)\s+(?:my\s+)?(english|hindi)\b/);
+    if (target) return target[1] === 'english' ? 'hi-en' : 'en-hi';
     if (en !== hi) return englishSpeaker ? 'en-hi' : 'hi-en';
     return lastMention(text, LANG_WORDS.Hindi) > lastMention(text, LANG_WORDS.English) ? 'en-hi' : 'hi-en';
   }

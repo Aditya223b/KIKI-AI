@@ -1,0 +1,40 @@
+import { createHash } from 'node:crypto';
+import { api, opus } from './bridge.js';
+
+export function deliverSignups(sock, resolveLearner) {
+  const key = process.env.KIKI_WORKER_TOKEN;
+  if (!key) return () => {};
+  const base = process.env.KIKI_API_URL || 'http://127.0.0.1:3000';
+  async function request(path, body) {
+    const r = await fetch(base+'/internal/enrollment/'+path, {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+key},
+      body:JSON.stringify(body), signal:AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error('Enrollment API HTTP '+r.status);
+    return r.json();
+  }
+  let active = true, timer;
+  async function poll() {
+    let delay = 2000;
+    try {
+      const {job} = await request('claim',{});
+      if (job && active) {
+        const [account] = await sock.onWhatsApp(job.phone.slice(1)+'@s.whatsapp.net') || [];
+        if (!account?.exists) throw Error('Number unavailable');
+        const learner = await resolveLearner(account.jid);
+        const content = job.type === 'code'
+          ? {text:`Your Kiki sign-in code is ${job.payload}. It expires in 10 minutes. Only enter it on the Kiki page you opened.`}
+          : {audio:await opus(await api('tts',{text:job.payload})),ptt:true,mimetype:'audio/ogg; codecs=opus'};
+        // Preserve the provider message ID across retries after an uncertain acknowledgement.
+        const messageId = createHash('sha256').update([learner,job.type,job.id,job.expires].join(':')).digest('hex').slice(0,32).toUpperCase();
+        if (!active) return;
+        await sock.sendMessage(account.jid,content,{messageId});
+        await request('delivered',{id:job.id,lease:job.lease,learner});
+        delay=50;
+      }
+    } catch { console.warn('Enrollment delivery delayed; queued messages will retry.'); }
+    finally { if (active) timer=setTimeout(poll,delay); }
+  }
+  poll();
+  return () => {active=false; clearTimeout(timer);};
+}

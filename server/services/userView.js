@@ -17,7 +17,7 @@ export function publicUser(user) {
     ...user,
     onboarded: Boolean(user.onboarded),
     step: onboardingStep(user),
-    pair: pairKey(user.mother_tongue, user.target_lang),
+    pair: user.mentor_step === 6 ? ({Hindi:'hi-en',English:'en-en',Tamil:'ta-en',Telugu:'te-en',Other:'other-en'}[user.comfort_language]) : pairKey(user.mother_tongue, user.target_lang),
     motherCode: langCode(user.mother_tongue),
     targetCode: langCode(user.target_lang),
   };

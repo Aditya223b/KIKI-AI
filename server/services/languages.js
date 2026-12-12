@@ -2,6 +2,7 @@
 export const LANGS = {
   Hindi: { code: 'hi-IN' },
   English: { code: 'en-IN' },
+  Telugu: { code: 'te-IN' },
   Tamil: { code: 'ta-IN' },
   Kannada: { code: 'kn-IN' },
 };

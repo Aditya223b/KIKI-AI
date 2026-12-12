@@ -1,0 +1,15 @@
+.join{min-height:100%;background:#f8f5eb;color:#123d33;padding:clamp(1.5rem,5vw,5rem) max(6vw,calc((100vw - 1260px)/2));font-family:"DM Sans",system-ui,sans-serif}
+.join header{display:flex;gap:.6rem;align-items:center;font-weight:750;font-size:1.6rem;letter-spacing:-.06em}
+.kiki-mark{display:grid;place-items:center;width:2.3rem;height:2.3rem;border-radius:50% 50% 50% 15%;background:#145843;color:#fff;font:italic bold 1.9rem Georgia}
+.join-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:clamp(2rem,8vw,7rem);align-items:center;margin:clamp(4rem,12vh,9rem) 0}
+.join h1{font:500 clamp(3.3rem,6.7vw,7rem)/.98 Georgia,serif;letter-spacing:-.065em;margin:0}
+.join h1 em{color:#39735a}
+.join-lead,.join-card p{line-height:1.6;color:#45655a}.join-lead{font-size:1.12rem;max-width:30rem;margin:1.7rem 0}
+.join-wave{display:flex;align-items:center;gap:4px;height:72px}.join-wave i{width:4px;border-radius:8px;background:#83a48b}
+.join-card{background:white;padding:clamp(1.6rem,4vw,3.5rem);border:1px solid #d5ddce;border-radius:24px;box-shadow:0 14px 36px #183f2c08}
+.join h2{font:500 2.3rem/1.1 Georgia,serif;letter-spacing:-.04em}.join-card p{margin:1rem 0 1.6rem}
+.join label{display:block;font-weight:600}.join input:not([type=checkbox]){display:block;width:100%;margin:.5rem 0 1.2rem;padding:.85rem 1rem;border:1px solid #879e92;border-radius:10px;font-size:1.15rem}
+.join .consent{display:flex;align-items:flex-start;gap:.65rem;font-size:.85rem;line-height:1.5;font-weight:400}.consent input{margin-top:.23rem;accent-color:#195b43}
+.join-action{display:block;width:100%;margin-top:1.4rem;text-align:center;text-decoration:none;padding:.95rem;background:#195b43;color:white;border-radius:10px;font-weight:650}.join-action:disabled{opacity:.65}
+.join-link{display:block;margin:1rem auto 0;text-decoration:underline;font-size:.9rem}.join-card .join-error{color:#952d28;margin-bottom:0}
+@media(max-width:760px){.join-grid{grid-template-columns:1fr;margin:2.6rem 0;gap:1.3rem}.join-wave{display:none}.join-lead{margin-bottom:.5rem}}

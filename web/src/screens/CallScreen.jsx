@@ -108,6 +108,9 @@ function RoundButton({ label, onClick, active, danger, children, disabled }) {
 }
 
 export default function CallScreen({ user, onEnded }) {
+  const mentor = user.mentor_step === 6;
+  const [typedReply,setTypedReply] = useState('');
+  const typedTurn = useRef(null);
   const [phase, setPhase] = useState('connecting'); // connecting | kiki | listening | thinking | muted | ending | error
   const [captions, setCaptions] = useState([]);
   const [captionsOn, setCaptionsOn] = useState(true);
@@ -132,6 +135,7 @@ export default function CallScreen({ user, onEnded }) {
   const [helpline, setHelpline] = useState(null);
   const [lang, setLang] = useState(langs[0]);
 
+  const confirmTyping = useRef(null);
   const runToken = useRef(null); // only the current run of the call loop may act
   const callRef = useRef(null); // { callId, maxCallSeconds, silenceEndMs, startedAtMs }
   const micRef = useRef(null);
@@ -151,6 +155,7 @@ export default function CallScreen({ user, onEnded }) {
       endingRef.current = true;
       runToken.current = null;
       setPhase('ending');
+      confirmTyping.current?.();
       listenerRef.current?.abort();
       player.stop();
       micRef.current?.close();
@@ -182,7 +187,8 @@ export default function CallScreen({ user, onEnded }) {
     runToken.current = token;
     const live = () => runToken.current === token;
     const run = async () => {
-      if (!browserSttSupported) {
+      let voiceAvailable = browserSttSupported;
+      if (!voiceAvailable && !mentor) {
         setError('Live calls need Google Chrome for now (the browser’s speech recognition).');
         setPhase('error');
         return;
@@ -190,11 +196,19 @@ export default function CallScreen({ user, onEnded }) {
       // Open the mic for the level meter + silence detection (not on Android: there the
       // browser's recognition needs the mic to itself).
       let mic = null;
-      if (!isAndroid && navigator.mediaDevices?.getUserMedia) {
+      if (mentor && voiceAvailable && !navigator.mediaDevices?.getUserMedia) voiceAvailable=false;
+      if (mentor && isAndroid && voiceAvailable) {
+        try {
+          const probe=await navigator.mediaDevices.getUserMedia({audio:true});
+          probe.getTracks().forEach(track=>track.stop());
+        } catch { voiceAvailable=false; }
+      }
+      if (!isAndroid && (!mentor || voiceAvailable) && navigator.mediaDevices?.getUserMedia) {
         try {
           mic = await openMic();
         } catch (e) {
-          if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') {
+          if (mentor) voiceAvailable = false;
+          else if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') {
             if (!live()) return;
             setError('Microphone blocked. Allow mic access for this site (icon left of the address bar), then call again.');
             setPhase('error');
@@ -206,21 +220,42 @@ export default function CallScreen({ user, onEnded }) {
       if (!live()) return mic?.close();
       micRef.current = mic;
 
+      if(mentor && !voiceAvailable) {
+        setPhase('confirmTyping');
+        await new Promise(resolve=>{confirmTyping.current=resolve;});
+        confirmTyping.current=null;
+        if(!live()) return;
+        setPhase('connecting');
+      }
       let start;
       try {
         start = await api.callStart(user.id);
-      } catch {
+      } catch (e) {
+        if(mentor && e.status===409) return endRef.current('allowance');
         setError('Couldn’t connect the call. Check that the server is running.');
         setPhase('error');
         return;
       }
       if (!live()) return;
-      callRef.current = { ...start, startedAtMs: Date.now() };
+      callRef.current = { ...start, startedAtMs: Date.now() - (start.elapsedMs || 0) };
       setDial(start.dial);
       setDemoMode(Boolean(start.demoMode));
       setSuggestion(start.suggestion || null);
       addCaption({ id: start.kiki.id, role: 'kiki', text: start.kiki.text, recasts: [] });
+      let version = start.exerciseVersion;
+      const setExerciseLang = stage => {
+        if (!mentor) return;
+        langRef.current = ['say','swap'].includes(stage) ? 'en-IN' : langs[0];
+        setLang(langRef.current);
+      };
+      setExerciseLang(start.stage);
       await kikiSays(start.kiki);
+      if (start.action === 'show_helpline') {
+        setHelpline({ name: 'Tele-MANAS', number: '14416' });
+        setPhase('paused');
+        return;
+      }
+      if (start.action === 'end_call') return endRef.current('script');
 
       let silenceStage = 0; // 0 → "take your time" at 6 s; 1 → easier question at 12 s; 2 → just wait
       let pendingPrompts = []; // silence prompts Kiki said, saved with the next real turn
@@ -240,29 +275,41 @@ export default function CallScreen({ user, onEnded }) {
         if (!live()) return;
         setPhase('listening');
         setInterim('');
-        const listener = listenForTurn({
+        let resolveInput;
+        const input = new Promise(resolve => { resolveInput = resolve; });
+        typedTurn.current = text => resolveInput({text,typed:true});
+        const listener = voiceAvailable ? listenForTurn({
           lang: langRef.current,
           mic: micRef.current,
           silenceEndMs: start.silenceEndMs,
           onLevel: setLevel,
           onInterim: setInterim,
-        });
+        }) : { done: input, abort: () => resolveInput({aborted:true}), heard: () => false };
         listenerRef.current = listener;
         // Silence handling: no sound at all for 6 s → a gentle prompt.
         const silenceTimer =
-          silenceStage < 2 ? setTimeout(() => !listener.heard() && listener.abort('silence'), SILENCE_PROMPT_MS) : null;
-        const turn = await listener.done;
+          voiceAvailable && silenceStage < 2 ? setTimeout(() => !listener.heard() && listener.abort('silence'), SILENCE_PROMPT_MS) : null;
+        const turn = await Promise.race([listener.done,input]);
+        typedTurn.current = null;
+        if (turn.typed) listener.abort();
         clearTimeout(silenceTimer);
         listenerRef.current = null;
         setLevel(0);
         if (!live()) return;
+        if (mentor && turn.error && turn.error !== 'no-speech') {
+          voiceAvailable = false;
+          addCaption({id:Date.now(),role:'system',text:'Voice recognition is unavailable. Type your reply below to continue.'});
+          continue;
+        }
         if (turn.error === 'not-allowed' || turn.error === 'service-not-allowed') {
           setError('Microphone blocked. Allow mic access for this site, then call again.');
           setPhase('error');
           return;
         }
         if (turn.abortReason === 'silence') {
-          const line = silenceStage === 0 ? lines.takeYourTime : lines.easyQuestion;
+          const line = mentor
+            ? (user.comfort_language === 'Hindi' ? 'आराम से बोलिए। चाहें तो अपना जवाब लिख भी सकते हैं।' : 'Take your time. You can also type your reply.')
+            : silenceStage === 0 ? lines.takeYourTime : lines.easyQuestion;
           silenceStage += 1;
           pendingPrompts.push(line);
           addCaption({ id: `s-${Date.now()}`, role: 'kiki', text: line, recasts: [] });
@@ -283,12 +330,20 @@ export default function CallScreen({ user, onEnded }) {
         }, FILLER_AFTER_MS);
         let res;
         try {
-          res = await api.callTurn(user.id, start.callId, {
+          const payload = {
+            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed}),
             text: turn.text,
             sttConfidence: turn.confidence,
             noise: turn.noise || undefined,
             prompted: pendingPrompts.length ? pendingPrompts.join(' ') : undefined,
-          });
+          };
+          try { res = await api.callTurn(user.id,start.callId,payload); }
+          catch (error) {
+            if (!mentor || error.status) throw error;
+            res = await api.callTurn(user.id,start.callId,payload);
+          }
+          version = res.exerciseVersion;
+          setExerciseLang(res.stage);
           pendingPrompts = [];
           silenceStage = 0;
         } catch (e) {
@@ -305,7 +360,7 @@ export default function CallScreen({ user, onEnded }) {
           addCaption({ id: `d-${Date.now()}`, role: 'system', text: `Kiki will use a bit more ${user.mother_tongue} for the rest of this call.` });
         }
         // Not understood: try the other language next time (often they switched languages).
-        if (res.noise && langs.length > 1) {
+        if (!mentor && res.noise && langs.length > 1) {
           const next = langs[(langs.indexOf(langRef.current) + 1) % langs.length];
           langRef.current = next;
           setLang(next);
@@ -332,11 +387,12 @@ export default function CallScreen({ user, onEnded }) {
     run();
 
     // Closing the tab mid-call still ends it on the server.
-    const onHide = () => callRef.current && !endingRef.current && api.callEndBeacon(user.id, callRef.current.callId);
+    const onHide = () => !mentor && callRef.current && !endingRef.current && api.callEndBeacon(user.id, callRef.current.callId);
     window.addEventListener('pagehide', onHide);
     return () => {
       window.removeEventListener('pagehide', onHide);
       if (runToken.current === token) runToken.current = null;
+      confirmTyping.current?.();
       listenerRef.current?.abort();
       player.stop();
       micRef.current?.close();
@@ -354,6 +410,16 @@ export default function CallScreen({ user, onEnded }) {
       setElapsed(sec);
       if (sec >= c.maxCallSeconds && !timeUpRef.current) {
         timeUpRef.current = true;
+        unmuteRef.current?.();
+        if (mentor) {
+          listenerRef.current?.abort();
+          player.stop();
+          const farewell = user.comfort_language === 'Hindi' ? 'आज का समय पूरा हुआ। फिर बात करेंगे!' : 'Our time is up. Thanks for practising with me!';
+          addCaption({id:'timeup',role:'kiki',text:farewell});
+          runToken.current = null;
+          Promise.race([kikiSays({id:'timeup',text:farewell}),new Promise(resolve=>setTimeout(resolve,3500))]).then(()=>endRef.current('time'));
+          return;
+        }
         listenerRef.current?.abort(); // if listening, wrap up now; if Kiki is talking, after her line
       }
     }, 500);
@@ -430,6 +496,7 @@ export default function CallScreen({ user, onEnded }) {
         </div>
         <div className="text-center" role="status" aria-live="polite">
           <div className="text-base font-medium">{status}</div>
+          {phase==='confirmTyping' && <><p>Voice input is unavailable. You can use this call for typed practice.</p><button className="mt-3 rounded-full bg-white px-4 py-2 text-black" onClick={()=>confirmTyping.current?.()}>Join with typed replies</button></>}
           {error && <p className="mt-2 max-w-[300px] text-sm text-white/85">{error}</p>}
         </div>
       </div>
@@ -475,6 +542,13 @@ export default function CallScreen({ user, onEnded }) {
         </div>
       )}
 
+      {mentor && phase === 'listening' && <form className="mx-4 mb-3 flex gap-2" onSubmit={e=>{
+        e.preventDefault();
+        if (typedReply.trim()) { typedTurn.current?.(typedReply.trim()); setTypedReply(''); }
+      }}>
+        <input className="min-w-0 flex-1 rounded-lg px-3 py-2 text-black" aria-label="Type your reply" placeholder="Or type your reply" value={typedReply} maxLength={1500} onChange={e=>setTypedReply(e.target.value)} />
+        <button disabled={!typedReply.trim()} className="px-3">Send</button>
+      </form>}
       {/* Controls */}
       <div className="flex flex-col items-center gap-3 px-6 pb-8" style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}>
         {phase === 'listening' && interim && (

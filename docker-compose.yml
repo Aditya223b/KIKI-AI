@@ -2,12 +2,16 @@ services:
   app:
     build: .
     ports:
-      - "${PORT:-3000}:3000"
+      - "${KIKI_LISTEN_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
+      - "127.0.0.1:${KIKI_SIGNUP_PORT:-3086}:3086"
     # Every variable is optional. Compose fills these in from a .env file next to this
     # file if there is one; with no .env the app starts in demo mode with browser voice.
     # (Works on every Compose version, unlike `env_file: required: false`.)
     environment:
       PORT: "3000"
+      KIKI_SIGNUP_PORT: "3086"
+      KIKI_SIGNUP_HOST: 0.0.0.0
+      KIKI_WORKER_TOKEN: ${KIKI_WORKER_TOKEN:-}
       DATA_DIR: /data
       LLM_PROVIDER: ${LLM_PROVIDER:-}
       LLM_MODEL: ${LLM_MODEL:-}
@@ -19,16 +23,41 @@ services:
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-}
       TTS_PROVIDER: ${TTS_PROVIDER:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
       GEMINI_TTS_MODEL: ${GEMINI_TTS_MODEL:-}
       GEMINI_TTS_VOICE: ${GEMINI_TTS_VOICE:-}
       GEMINI_TTS_RPM: ${GEMINI_TTS_RPM:-}
       SILENCE_END_MS: ${SILENCE_END_MS:-}
       STT_MIN_CONFIDENCE: ${STT_MIN_CONFIDENCE:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      KIKI_DAILY_MINUTES: ${KIKI_DAILY_MINUTES:-30}
+      KIKI_TRIAL_CALLS: ${KIKI_TRIAL_CALLS:-2}
+      KIKI_TRIAL_DAYS: ${KIKI_TRIAL_DAYS:-7}
+      KIKI_TRIAL_MINUTES: ${KIKI_TRIAL_MINUTES:-5}
       MAX_CALL_SECONDS: ${MAX_CALL_SECONDS:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     volumes:
       - kiki-data:/data
     restart: unless-stopped
 
+  whatsapp:
+    profiles: [whatsapp]
+    restart: unless-stopped
+    build:
+      context: ./whatsapp
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      KIKI_API_URL: http://app:3000
+      KIKI_WORKER_TOKEN: ${KIKI_WORKER_TOKEN:-}
+      WA_STATE_DIR: /state
+    volumes:
+      - whatsapp-state:/state
+    depends_on:
+      - app
+
 volumes:
+  whatsapp-state:
   kiki-data:
