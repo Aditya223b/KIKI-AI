@@ -46,6 +46,8 @@ export default function Mentor(){
     try{await audio.play();}
     catch(e){if(e.name!=='AbortError' && questionAudio.current===audio) setError(say('Audio could not play. Tap to retry.','आवाज़ नहीं चल पाई। फिर से कोशिश करें।'));}
   }
+  // A picked date (question 3) or time and duration (question 4) is submitted by Continue.
+  const ready=step===3&&date?{text:date,voice:false}:step===4&&time&&mins?{time,minutes:mins,text:time+' · '+mins+' min',voice:false}:null;
   const invalid=say('Check your answer or choose one of the options.','उत्तर जाँचें या नीचे कोई विकल्प चुनें।');
   async function answer(fields){
     if(lock.current)return;
@@ -92,18 +94,18 @@ export default function Mentor(){
     {step<=5?<><div className="mentor-options">
     {step===1 && languages.map((v,i)=>choice(languageLabels[i],{text:v}))}
     {step===2 && goals.map((v,i)=>choice(say(['Job or interview','Family, business or confidence','Studies or IELTS','Moving abroad'][i],['नौकरी या इंटरव्यू','परिवार, व्यापार या आत्मविश्वास','पढ़ाई या IELTS','विदेश जाना'][i]),{choice:v}))}
-    {step===3 && <><label>{say('My deadline','मेरी तारीख़')}<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>{date&&choice(say('Use this date','यह तारीख़ चुनें'),{text:date})}
+    {step===3 && <><label>{say('My deadline','मेरी तारीख़')}<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
     {user?.goal_text && /next week|अगले हफ्ते|अगले सप्ताह|tomorrow|कल|\d+\s*(?:days?|दिन)/i.test(user.goal_text) && choice(say('Use the deadline I mentioned','पहले बताई समय सीमा चुनें'),{text:user.goal_text})}
     <p>{say('No deadline? Pick a practice period.','कोई तारीख़ तय नहीं? अभ्यास की अवधि चुनें।')}</p>{[7,15,21,30].map(n=>choice(say(n+' days',n+' दिन'),{noDeadline:true,days:n}))}</>}
     {step===4 && <><label>{say('Practice time','अभ्यास का समय')}<input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
     {['08:00','19:00','21:00'].map(v=><button aria-pressed={time===v} key={v} onClick={()=>setTime(v)}>{v}</button>)}<p>{say('Duration','अवधि')}</p>
     {[5,10,15].map(v=><button aria-pressed={mins===v} key={v} onClick={()=>setMins(v)}>{say(v+' minutes',v+' मिनट')}</button>)}
-    {time && mins && choice(say('Save time','समय सहेजें'),{time,minutes:mins,text:time+' · '+mins+' min'})}</>}
+</>}
     {step===5 && choice(say('Skip for now','अभी छोड़ें'),{skip:true,text:''})}</div>
-    <form onSubmit={e=>{e.preventDefault();if(text.trim())answer({text});}}>
+    <form onSubmit={e=>{e.preventDefault();if(text.trim())answer({text});else if(ready)answer(ready);}}>
     <label htmlFor="mentor-answer">{say('Your own words','अपने शब्दों में')}</label><input id="mentor-answer" maxLength={1500} value={text} onChange={e=>{setText(e.target.value);setSpoken(false);}}/>
     <div>{browserSttSupported&&<button type="button" disabled={busy} onClick={toggleMic}>{mic?say('Finish recording','रिकॉर्डिंग समाप्त करें'):say('Record answer','बोलकर जवाब दें')}</button>}
-    <button className="mentor-primary" disabled={busy||mic||!text.trim()}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
+    <button className="mentor-primary" disabled={busy||mic||!(text.trim()||ready)}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
     <><Allowance bank={state.allowance} say={say}/>{state.progress && <ProgressCard card={state.progress} say={say}/>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
     <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':startLine[lang]||'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
     <button className="mentor-primary" disabled={Boolean(state.allowance?.reason)} onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
