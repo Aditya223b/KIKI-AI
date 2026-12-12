@@ -14,6 +14,7 @@ test('no-key mentor journey, attribution, resume, isolation and first-call hando
   assert.deepEqual(['नौकरी','IELTS','Gulf','family'].map(keywordGoal),['job','study','abroad','personal']);
   assert.equal(deadline('in ten days','2026-12-13').deadline_date,'2026-12-23');
   assert.equal(deadline('tomorrow','2026-12-13').plan_length_days,1);
+  assert.equal(deadline('kal','2026-12-13').plan_length_days,1);
   const app=express().use('/mentor-api',mentor),s=await new Promise(resolve=>{const server=app.listen(0,'127.0.0.1',()=>resolve(server));});
   t.after(async()=>{await new Promise(r=>s.close(r));db.close();rmSync(dir,{recursive:true,force:true});});
   const url='http://127.0.0.1:'+s.address().port+'/mentor-api/';
