@@ -20,6 +20,18 @@ The real product lives on WhatsApp. This prototype is a mobile web app styled li
 | **Kiki calls you** | | |
 | ![Incoming call screen: "Kiki — Incoming voice call…", her opening line, Decline and Accept buttons](docs/screenshots/7-incoming-call.png) | | |
 
+## What we built beyond the APIs
+
+The model and speech services are optional. Everything below is our own code, and the whole mentor journey runs with no API keys.
+
+- **Rule-based onboarding in five questions.** Comfort language, goal, deadline or practice period, call time and length, and a one-line level check. Answers can be tapped, typed or spoken in Hindi, English or Hinglish. A keyword classifier sorts goals into job, study, abroad or personal when no model is available. A deadline parser understands phrases like "in 10 days", "next week", "kal" and Hindi numerals. Progress is saved after each answer, so a refresh resumes on the same question.
+- **Think, build, say practice calls.** Each call follows a mission chosen by rules from the goal and how close the deadline is (for example, interview rehearsal in the last three days). Kiki turns the learner's idea into an English sentence, checks that they say it, then asks them to swap one word. Unclear speech gets a "Did you mean…?" prompt instead of a guess. Model output must pass a pattern check and the guardrails before it is used. Otherwise a built-in lesson takes over.
+- **Safety before the model.** Crisis phrases in English, Hinglish, Devanagari, Tamil and Kannada show the Tele-MANAS 14416 helpline without calling the model. Blocked topics are redirected, and the third one ends the call politely. Kiki says she is an AI when asked.
+- **A minutes bank counted in seconds.** It covers a two-call free trial, a daily cap that resets at midnight IST, and paid credits that accumulate until the plan ends. Time is reserved when a call connects and settled exactly once on hang-up or after a disconnect, and a call stops gracefully when the time runs out.
+- **Personal plan page at an unguessable link.** `/u/<48-character token>` shows the goal, deadline countdown, milestones, progress and minutes. A fixed template builds the plan. A model may reword it, but only within a strict JSON schema, and the template is the fallback.
+- **Checkout that can't double-credit.** Prices live in one file (`server/config/pricing.json`), and the recommended option follows the learner's deadline or chosen period. Orders store their quote. Razorpay test payments are verified by signature and captured status. The paid status, the minute credit and the confirmation message are written in one transaction, so a repeated confirm adds minutes only once. Without keys, a clearly labelled demo payment is used.
+- **Additive SQLite migrations** run on boot and keep existing learners' data.
+
 ## The core flow
 
 1. Open the app: a WhatsApp-style chat. Kiki introduces herself in two short voice notes (*"No scores, no judging, bas baatein!"*) and asks your name.
