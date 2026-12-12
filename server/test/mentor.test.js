@@ -32,4 +32,39 @@ test('no-key mentor journey, attribution, resume, isolation and first-call hando
   assert.equal((await (await fetch(url+'session',{headers:{cookie:other}})).json()).step,1);
   assert.equal((await post('call/start',{},other)).status,409);
   const call=await (await post('call/start',{},cookie)).json();assert.ok(call.callId);assert.equal(call.maxCallSeconds,300);assert.equal(call.demoMode,true);
+  const resumed=await (await post('call/start',{},cookie)).json();
+  assert.equal(resumed.callId,call.callId);
+  const turn=async (text,fields={})=>{
+    const result=await post('turn',{mode:'call',callId:call.callId,text,...fields},cookie);
+    assert.equal(result.status,200);
+    return result.json();
+  };
+  assert.equal((await turn('मैं दुकान चलाता हूँ।',{sttConfidence:0.2})).stage,'think');
+  assert.equal((await turn('मैं दुकान चलाता हूँ।')).suggestion,'I manage a shop.');
+  const corrected=await turn("Actually, I help in my father's shop.");
+  const phrase="I help in my father's shop.";
+  assert.equal(corrected.suggestion,phrase);
+  assert.equal((await turn(phrase,{sttConfidence:0.1})).stage,'say');
+  const args={requestId:'say-once',sttConfidence:0.95};
+  const said=await turn(phrase,args);
+  assert.deepEqual(said.unlocked,[phrase]);
+  assert.deepEqual(await turn(phrase,args),said);
+  assert.equal((await turn(phrase,{exerciseVersion:0})).stage,'swap');
+  assert.equal((await turn("I help in my father's office.")).stage,'conversation');
+  const {wordLists}=await import('../services/words.js');
+  assert.equal(wordLists(done.user.id).canSay.filter(r=>r.word===phrase).length,1);
+  db.prepare('UPDATE calls SET started_at=? WHERE id=?').run(new Date(Date.now()-310000).toISOString(),call.callId);
+  assert.equal((await turn('one more turn')).action,'end_call');
+  const ended=await (await post('call/end',{callId:call.callId},cookie)).json();
+  assert.equal(ended.durationSec,300);
+  assert.ok(ended.recap.phrases.includes(phrase));
+  assert.equal((await (await post('call/end',{callId:call.callId},cookie)).json()).messages.length,0);
+  const next=await (await post('call/start',{},cookie)).json();
+  assert.equal(next.maxCallSeconds,600);
+  assert.notEqual(next.callId,call.callId);
+  const {missionFor}=await import('../services/mentorCall.js');
+  for (const goal_category of ['job','study','abroad','personal']) {
+    const user={goal_category,comfort_language:'English'};
+    assert.notEqual(missionFor(user).title,missionFor({...user,deadline_date:'2026-12-14'},Date.parse('2026-12-13')).title);
+  }
 });

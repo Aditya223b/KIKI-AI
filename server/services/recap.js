@@ -50,7 +50,10 @@ export function buildRecap({ user, call, durationSec }) {
         .filter((m, i) => m.role === 'user' && !(all[i + 1]?.role === 'kiki' && (all[i + 1].meta.recasts?.length || all[i + 1].meta.special)))
         .map((m) => m.text)
         .filter((l) => l.split(/\s+/).length >= 3 && l.length <= 90 && mostlyEnglish(l));
-  const phrases = unique([...recast, ...own]).slice(0, 3);
+  const exercises = kiki.map(m => m.meta.exercise).filter(Boolean);
+  const phrases = exercises.length
+    ? unique(exercises.flatMap(e => [e.said, e.swapped])).slice(0, 3)
+    : unique([...recast, ...own]).slice(0, 3);
 
   const used = unique(kiki.flatMap((m) => m.meta.used || []));
   const newWords = unique(kiki.flatMap((m) => m.meta.introduced || []));

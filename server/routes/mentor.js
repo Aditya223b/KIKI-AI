@@ -28,7 +28,11 @@ function current(req) {
   const key=/(?:^|;\s*)kiki_mentor=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
   return key && db.prepare('SELECT u.* FROM users u JOIN mentor_sessions s ON s.user_id=u.id WHERE s.digest=? AND s.expires>?').get(digest(key),Date.now());
 }
-const snapshot=u=>u ? {step:u.mentor_step, user:publicUser(u)} : {step:0};
+function snapshot(user) {
+  if (!user) return {step:0};
+  const completed = db.prepare('SELECT 1 FROM mentor_calls m JOIN calls c ON c.id=m.call_id WHERE c.user_id=? AND c.ended_at IS NOT NULL LIMIT 1').get(user.id);
+  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(completed)};
+}
 router.get('/session',(req,res)=>res.json(snapshot(current(req))));
 router.post('/begin',(req,res)=>{
   const existing=current(req);

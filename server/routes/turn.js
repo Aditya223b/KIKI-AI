@@ -16,6 +16,8 @@ import {
 import { onboardingStep, publicUser } from '../services/userView.js';
 import { extractName, estimateTargetShare, dialFromShare, parseCallTime, firstRunSay } from '../services/firstRun.js';
 
+import { exerciseTurn } from '../services/mentorCall.js';
+
 const router = Router();
 // Express 4 doesn't catch errors from async handlers: pass them to the error middleware.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -340,6 +342,10 @@ async function callTurn(req, res, user) {
   const { callId, text, sttConfidence, noise, prompted } = req.body || {};
   const call = calls.get(Number(callId));
   if (!call || call.user_id !== user.id) return res.status(404).json({ error: 'call_not_found' });
+  if (user.mentor_step === 6) {
+    const result = await exerciseTurn(user, call, req.body);
+    if (result) return res.json(result);
+  }
   if (call.ended_at) return res.status(409).json({ error: 'call_ended' });
   const pair = publicUser(user).pair;
   const dial = brain.callDial(call.id, user.dial);

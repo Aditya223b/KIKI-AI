@@ -236,3 +236,9 @@ Open `/mentor` (or `/?src=NIT2026`) for the phone-friendly browser demo. The pri
 Hindi and English prompts have tap-to-hear playback. Other comfort languages use bilingual prompts. The mic transcribes into an editable answer; buttons and typing work without browser speech services. The day sample sets the initial English dial using the existing target-word heuristic. Skipping it uses 20%. Goal buttons work offline from providers. Free answers use the configured model or the keyword fallback. `NIT2026` and `SPEAK26` identify demo partners; unknown codes are organic. The invite opens the existing browser call. Completing the finale plan, progress, minutes and purchase journey is a later sprint.
 
 Run `node --test server/test/mentor.test.js` for the no-key acceptance test. With Docker, open `http://localhost:3000/mentor` after `docker compose up --build`.
+
+### Mentor practice calls
+
+The first mentor browser call lasts up to five minutes. Later sessions use the learner’s saved duration. SQLite keeps the original start time and current exercise across reconnects. An interview or exam within three days selects a rehearsal prompt. A learner preparing to move abroad practises an airport conversation close to departure.
+
+Kiki asks for an idea, builds an English sentence, listens for it, then asks the learner to replace one word. With a model key she can translate free-form ideas. Offline she recognises a small set of common expressions and labels other examples as practice sentences. Low-confidence speech prompts clarification. When recognition supplies no confidence score, a multiword transcript is required and only a full normalized match earns phrase credit. A typed reply supports phones with unavailable recognition and can advance the exercise without earning spoken credit. Replaying a request with the same ID returns the stored result.

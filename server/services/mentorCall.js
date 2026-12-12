@@ -1,0 +1,464 @@
+// The call owns its clock, current exercise and the receipts for processed turns.
+import { db, calls, messages, words } from '../db.js';
+import { config } from '../config.js';
+import { generateJSON } from './llm.js';
+import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS mentor_calls (
+    call_id INTEGER PRIMARY KEY REFERENCES calls(id), seconds INTEGER NOT NULL,
+    state TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS mentor_turns (
+    call_id INTEGER NOT NULL REFERENCES calls(id), request_id TEXT NOT NULL,
+    response TEXT NOT NULL, PRIMARY KEY(call_id,request_id)
+  );
+`);
+
+const missions = {
+  job: [
+    'Interview introduction',
+    'What do you do at work?',
+    'आप अपने काम में क्या करते हैं?',
+    'Interview rehearsal',
+    'Imagine your interviewer is here. What responsibility would you tell them about?',
+    'मान लीजिए इंटरव्यू शुरू हो गया। अपनी किस ज़िम्मेदारी के बारे में बताएँगे?',
+  ],
+  study: [
+    'IELTS speaking practice',
+    'What subject do you enjoy studying?',
+    'आपको कौन सा विषय पढ़ना पसंद है?',
+    'Speaking exam rehearsal',
+    'Describe something you learned recently.',
+    'हाल में आपने क्या सीखा?',
+  ],
+  abroad: [
+    'Settling in',
+    'What would you ask a landlord about a room?',
+    'कमरा लेने से पहले मकान मालिक से क्या पूछेंगे?',
+    'At the airport',
+    'What help would you ask for at the airport?',
+    'हवाई अड्डे पर आपको किस चीज़ में मदद चाहिए?',
+  ],
+  personal: [
+    'Everyday conversation',
+    'Tell me one thing you did today.',
+    'आज आपने क्या किया?',
+    'Meeting someone new',
+    'What would you tell a new friend about your day?',
+    'किसी नए दोस्त को अपने दिन के बारे में क्या बताएँगे?',
+  ],
+};
+const examples = {
+  job: ['I work in a shop.', 'shop', 'school'],
+  study: ['I study history.', 'history', 'science'],
+  abroad: ['I need a room.', 'room', 'taxi'],
+  personal: ['I went to the market.', 'market', 'park'],
+};
+const line = (u, en, hi) =>
+  u.comfort_language === 'English'
+    ? en
+    : u.comfort_language === 'Hindi'
+      ? hi
+      : hi + ' ' + en;
+export function missionFor(user, now = Date.now()) {
+  const category = Object.hasOwn(missions, user.goal_category)
+    ? user.goal_category
+    : 'personal';
+  const days =
+    (Date.parse(user.deadline_date) -
+      Date.parse(new Date(now).toISOString().slice(0, 10))) /
+    86400000;
+  const offset = days >= 0 && days <= 3 ? 3 : 0;
+  const entries = missions[category];
+  return {
+    category,
+    title: entries[offset],
+    prompt: line(user, entries[offset + 1], entries[offset + 2]),
+  };
+}
+const normalize = (s) =>
+  s
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[’']/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
+const rowFor = (id) =>
+  db.prepare('SELECT * FROM mentor_calls WHERE call_id=?').get(id);
+const receipt = (id, key) =>
+  key &&
+  db
+    .prepare(
+      'SELECT response FROM mentor_turns WHERE call_id=? AND request_id=?',
+    )
+    .get(id, key);
+export function capEnd(call) {
+  const row = rowFor(call.id);
+  if (row)
+    db.prepare(
+      'UPDATE calls SET ended_at=? WHERE id=? AND ended_at IS NULL',
+    ).run(
+      new Date(
+        Math.min(Date.now(), Date.parse(call.started_at) + row.seconds * 1000),
+      ).toISOString(),
+      call.id,
+    );
+}
+export const startExercise = db.transaction((user) => {
+  const previous = db
+    .prepare(
+      'SELECT c.* FROM calls c JOIN mentor_calls m ON m.call_id=c.id WHERE c.user_id=? ORDER BY c.id DESC LIMIT 1',
+    )
+    .get(user.id);
+  let call = previous;
+  let row = call && rowFor(call.id);
+  if (
+    !call ||
+    call.ended_at ||
+    Date.now() >= Date.parse(call.started_at) + row.seconds * 1000
+  ) {
+    if (call && !call.ended_at) capEnd(call);
+    calls.closeOpen(user.id);
+    call = calls.create(user.id);
+    const seconds =
+      previous && [5, 10, 15].includes(user.preferred_minutes)
+        ? user.preferred_minutes * 60
+        : 300;
+    const mission = missionFor(user);
+    const text =
+      line(
+        user,
+        `We have ${seconds / 60} minutes. You can start in your own language.`,
+        `हमारे पास ${seconds / 60} मिनट हैं। अपनी भाषा में बताइए।`,
+      ) +
+      ' ' +
+      mission.prompt;
+    const first = messages.add({
+      userId: user.id,
+      callId: call.id,
+      role: 'kiki',
+      kind: 'call',
+      text,
+    });
+    const state = { mission, stage: 'think', text, messageId: first.id };
+    db.prepare(
+      'INSERT INTO mentor_calls(call_id,seconds,state) VALUES (?,?,?)',
+    ).run(call.id, seconds, JSON.stringify(state));
+    row = rowFor(call.id);
+  }
+  const state = JSON.parse(row.state);
+  return {
+    callId: call.id,
+    startedAt: call.started_at,
+    elapsedMs: Date.now() - Date.parse(call.started_at),
+    maxCallSeconds: row.seconds,
+    kiki: { id: state.messageId, text: state.text, recasts: [] },
+    exerciseVersion: row.version,
+    stage: state.stage,
+    suggestion: state.suggestion,
+    action: state.action,
+  };
+});
+
+function validPattern(p) {
+  if (
+    !Array.isArray(p) ||
+    p.length !== 3 ||
+    p.some((x) => typeof x !== 'string')
+  )
+    return false;
+  const [sentence, slot, swap] = p;
+  return (
+    /^[a-z][a-z '’,-]{3,95}[.!?]?$/i.test(sentence) &&
+    [slot, swap].every((x) => /^[a-z]+$/i.test(x)) &&
+    slot.toLowerCase() !== swap.toLowerCase() &&
+    sentence.split(new RegExp('\\b' + slot + '\\b', 'i')).length === 2 &&
+    !checkGuardrails(sentence + ' ' + swap).type
+  );
+}
+async function buildPattern(user, state, text) {
+  if (config.llm.enabled) {
+    try {
+      const { json } = await generateJSON({
+        purpose: 'mentor-pattern',
+        temperature: 0,
+        maxTokens: 120,
+        system:
+          'Translate the latest learner idea faithfully into a short natural English practice sentence. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
+        messages: [
+          {
+            role: 'user',
+            text: JSON.stringify({
+              mission: state.mission.title,
+              previous: state.pattern?.[0],
+              learner: text,
+            }),
+          },
+        ],
+      });
+      const candidate = [json?.sentence, json?.slot, json?.swap];
+      if (validPattern(candidate)) return { pattern: candidate };
+    } catch {
+      /* use the same offline lesson if the service times out */
+    }
+  }
+  const current = text
+    .split(/\bactually\b|असल में/i)
+    .at(-1)
+    .trim();
+  if (
+    /father|पापा|पिता|papa/i.test(current) &&
+    /shop|दुकान|dukaan/i.test(current) &&
+    /help|मदद|madad/i.test(current) &&
+    !/don.t help|नहीं|nahi/i.test(current)
+  )
+    return { pattern: ["I help in my father's shop.", 'shop', 'office'] };
+  if (
+    /दुकान.*चलात|dukaan.*chala|dukan.*chala/i.test(current) &&
+    !/नहीं|nahi/i.test(current)
+  )
+    return { pattern: ['I manage a shop.', 'shop', 'bank'] };
+  if (
+    /(बाज़ार|बाजार|market|bazaar).*(गया|गई|gaya|gayi)/i.test(current) &&
+    !/नहीं|nahi/i.test(current)
+  )
+    return { pattern: ['I went to the market.', 'market', 'park'] };
+  const slots = {
+    shop: 'bank',
+    office: 'agency',
+    history: 'science',
+    market: 'park',
+    room: 'taxi',
+    school: 'college',
+  };
+  for (const [slot, swap] of Object.entries(slots)) {
+    if (
+      /^I (?:manage|work in|help in|study|went to|need)\b/i.test(current) &&
+      validPattern([current, slot, swap])
+    )
+      return { pattern: [current, slot, swap] };
+  }
+  return { pattern: examples[state.mission.category], example: true };
+}
+
+export async function exerciseTurn(user, call, input) {
+  const row = rowFor(call.id);
+  if (!row) return null;
+  const key =
+    typeof input.requestId === 'string' && input.requestId.slice(0, 100);
+  const cached = receipt(call.id, key);
+  if (cached) return JSON.parse(cached.response);
+  const state = JSON.parse(row.state);
+  const spoken = String(input.text || '')
+    .trim()
+    .slice(0, 1500);
+  const tell = (en, hi) => line(user, en, hi);
+  const expired = () =>
+    Date.now() >= Date.parse(call.started_at) + row.seconds * 1000;
+  const terminal = () => ({
+    text: tell(
+      'Our time is up. Thanks for practising with me!',
+      'आज का समय पूरा हुआ। फिर बात करेंगे!',
+    ),
+    action: 'end_call',
+    unlocked: [],
+    recasts: [],
+  });
+  if (expired() || call.ended_at) return terminal();
+  const snapshot = (r) => {
+    const s = JSON.parse(r.state);
+    return {
+      text: s.text,
+      kikiMessageId: s.messageId,
+      stage: s.stage,
+      exerciseVersion: r.version,
+      recasts: [],
+      unlocked: [],
+      suggestion: s.suggestion,
+      action: s.action,
+      helpline: s.action === 'show_helpline' ? HELPLINE : undefined,
+    };
+  };
+  if (
+    Number.isInteger(input.exerciseVersion) &&
+    input.exerciseVersion !== row.version
+  )
+    return snapshot(row);
+  const guard = checkGuardrails(spoken);
+  let meta = {},
+    extra = {},
+    credit = null;
+  const wasStage = state.stage;
+  if (state.action || guard.type === 'crisis') {
+    if (state.action !== 'end_call') {
+      state.text = LINES.crisis;
+      state.action = 'show_helpline';
+      meta.special = 'crisis';
+      extra.helpline = HELPLINE;
+    }
+  } else if (guard.type === 'blocked') {
+    state.strikes = (state.strikes || 0) + 1;
+    state.text = blockedLine(guard.topic, user.mother_tongue, state.strikes);
+    meta.special = 'blocked';
+    if (state.strikes >= 3) state.action = 'end_call';
+  } else if (
+    input.noise ||
+    !spoken ||
+    (typeof input.sttConfidence === 'number'
+      ? input.sttConfidence < config.behaviour.sttMinConfidence
+      : normalize(spoken).split(' ').length < 2)
+  ) {
+    state.text = spoken
+      ? tell(
+          `Did you mean “${spoken.slice(0, 100)}”? Please say the sentence again.`,
+          `क्या आपने “${spoken.slice(0, 100)}” कहा? एक बार फिर कहिए।`,
+        )
+      : tell(
+          'I missed that. Could you say it again?',
+          'सुनाई नहीं दिया। फिर से कहेंगे?',
+        );
+    meta.special = 'noise';
+    extra.noise = true;
+  } else if (
+    /can you hear me|am i audible|आवाज़ आ रही|सुन पा रहे/i.test(spoken)
+  ) {
+    state.text =
+      tell('Yes, I can hear you.', 'हाँ, आपकी आवाज़ आ रही है।') +
+      ' ' +
+      (state.suggestion || state.mission.prompt);
+  } else if (/are you (?:a )?human|are you real|क्या आप इंसान/i.test(spoken)) {
+    state.text =
+      tell(
+        'I’m Kiki, your AI practice companion.',
+        'मैं किकी हूँ, आपकी एआई साथी।',
+      ) +
+      ' ' +
+      (state.suggestion || state.mission.prompt);
+  } else if (
+    state.stage === 'think' ||
+    /^(actually|no[, ]|i mean|i don.t mean|असल में|नहीं[, ])/i.test(spoken)
+  ) {
+    const built = await buildPattern(user, state, spoken);
+    state.pattern = built.pattern;
+    state.idea = spoken;
+    state.stage = 'say';
+    state.suggestion = state.pattern[0];
+    state.text =
+      (built.example
+        ? tell('Let’s try a practice example.', 'एक उदाहरण लेते हैं।')
+        : tell('Here’s how you can say that.', 'आप ऐसे कह सकते हैं।')) +
+      ' ' +
+      state.suggestion +
+      ' ' +
+      tell('Your turn.', 'अब आप कहिए।');
+  } else if (state.stage === 'say' || state.stage === 'swap') {
+    const [sentence, slot, swap] = state.pattern;
+    const swapped = sentence.replace(
+      new RegExp('\\b' + slot + '\\b', 'i'),
+      swap,
+    );
+    const target = state.stage === 'say' ? sentence : swapped;
+    if (normalize(spoken) !== normalize(target)) {
+      state.text =
+        tell('Let’s try that line again.', 'एक बार फिर कोशिश करें।') +
+        ' ' +
+        target;
+      state.suggestion = target;
+      // With an explicit reliable score, recast a one-word slip inside the practice line.
+      const actual = normalize(spoken).split(' '),
+        expected = normalize(target).split(' ');
+      if (
+        !input.typed &&
+        input.sttConfidence >= config.behaviour.sttMinConfidence &&
+        actual.length === expected.length &&
+        actual.filter((w, i) => w !== expected[i]).length === 1
+      ) {
+        meta.recasts = [{ user_said: spoken, natural_version: target }];
+        extra.recasts = meta.recasts;
+      }
+    } else if (state.stage === 'say') {
+      state.said = spoken;
+      state.stage = 'swap';
+      state.suggestion = swapped;
+      state.text = tell(
+        `Yes! Now try the same sentence with “${swap}” in place of “${slot}”.`,
+        `बिलकुल! अब “${slot}” की जगह “${swap}” लगाकर कहिए।`,
+      );
+      if (!input.typed) credit = sentence;
+    } else {
+      state.swapped = spoken;
+      state.stage = 'conversation';
+      state.suggestion = null;
+      state.text = tell(
+        'You changed the sentence yourself. What else would you like to practise saying?',
+        'आपने खुद वाक्य बदल दिया! अब और क्या कहना सीखना चाहेंगे?',
+      );
+    }
+  } else {
+    const built = await buildPattern(user, state, spoken);
+    state.pattern = built.pattern;
+    state.idea = spoken;
+    state.stage = 'say';
+    state.suggestion = built.pattern[0];
+    state.text =
+      tell('Try this practice line.', 'यह वाक्य बोलकर देखिए।') +
+      ' ' +
+      state.suggestion;
+  }
+  return db.transaction(() => {
+    const replay = receipt(call.id, key);
+    if (replay) return JSON.parse(replay.response);
+    if (expired() || calls.get(call.id).ended_at) return terminal();
+    const latest = rowFor(call.id);
+    if (latest.version !== row.version) return snapshot(latest);
+    const unlocked = [];
+    if (credit && !words.get(user.id, credit)) {
+      words.insert(user.id, credit, 'English', 'can_say', 1);
+      unlocked.push(credit);
+    }
+    const log = (role, text, meta) =>
+      messages.add({
+        userId: user.id,
+        callId: call.id,
+        role,
+        kind: 'call',
+        text,
+        meta,
+      });
+    if (spoken)
+      log('user', spoken, { confidence: input.sttConfidence ?? null });
+    const msg = log('kiki', state.text, {
+      ...meta,
+      unlocked,
+      used: credit ? [credit] : [],
+      exercise: {
+        stage: state.stage,
+        previous: wasStage,
+        pattern: state.pattern,
+        said: credit,
+        swapped:
+          wasStage === 'swap' && state.stage === 'conversation' && !input.typed
+            ? spoken
+            : null,
+      },
+    });
+    state.messageId = msg.id;
+    db.prepare(
+      'UPDATE mentor_calls SET state=?,version=version+1 WHERE call_id=?',
+    ).run(JSON.stringify(state), call.id);
+    const result = {
+      ...snapshot(rowFor(call.id)),
+      ...extra,
+      unlocked,
+      dial: user.dial,
+    };
+    if (key)
+      db.prepare('INSERT INTO mentor_turns VALUES (?,?,?)').run(
+        call.id,
+        key,
+        JSON.stringify(result),
+      );
+    return result;
+  })();
+}

@@ -6,6 +6,8 @@ import { greeting, demoMode, forgetCall } from '../services/brain.js';
 import { buildRecap, postRecap } from '../services/recap.js';
 import { publicUser } from '../services/userView.js';
 
+import { startExercise, capEnd } from '../services/mentorCall.js';
+
 const router = Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -21,6 +23,10 @@ router.post('/start', wrap(async (req, res) => {
   const pu = publicUser(user);
   if (!pu.pair) return res.status(409).json({ error: 'not_onboarded' });
 
+  if (user.mentor_step === 6) {
+    return res.json({ ...startExercise(user), user: pu, dial: user.dial, demoMode: demoMode(),
+      silenceEndMs: config.behaviour.silenceEndMs });
+  }
   calls.closeOpen(user.id);
   const call = calls.create(user.id);
   // Kiki speaks first: an LLM greeting (using what she remembers), or the demo script's opener.
@@ -51,6 +57,7 @@ router.post('/end', (req, res) => {
   if (!call) return res.status(404).json({ error: 'call_not_found' });
 
   const alreadyEnded = Boolean(call.ended_at);
+  if (user.mentor_step === 6) capEnd(call);
   const ended = calls.end(call.id);
   forgetCall(call.id);
   const durationSec = Math.max(0, Math.round((Date.parse(ended.ended_at) - Date.parse(ended.started_at)) / 1000));

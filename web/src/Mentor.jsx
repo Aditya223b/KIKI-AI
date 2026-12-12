@@ -24,12 +24,13 @@ export default function Mentor(){
   const [state,setState]=useState(null),[adult,setAdult]=useState(false),[text,setText]=useState(''),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[date,setDate]=useState(''),[time,setTime]=useState(''),[mins,setMins]=useState(null);
   const [mic,setMic]=useState(false),[spoken,setSpoken]=useState(false),[calling,setCalling]=useState(false),[later,setLater]=useState(false);
+  const [recap,setRecap]=useState(null);
   const recorder=useRef(null),lock=useRef(false);
   async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
   useEffect(()=>{load();return()=>{recorder.current?.abort();window.speechSynthesis?.cancel();};},[]);
   const step=state?.step||1, user=state?.user,lang=user?.comfort_language;
   const say=(en,hi)=>lang==='English'?en:lang==='Hindi'?hi:hi+' / '+en;
-  const q=step===1?copy[0].join(' / '):step<=5?say(...copy[step-1]):say('Shall we start a five-minute call?', 'क्या अभी पाँच मिनट की कॉल शुरू करें?');
+  const q=step===1?copy[0].join(' / '):step<=5?say(...copy[step-1]):state?.returningCaller?say('Ready for your next call?', 'अगली कॉल के लिए तैयार हैं?'):say('Shall we start a five-minute call?', 'क्या अभी पाँच मिनट की कॉल शुरू करें?');
   function read(){
     if(!window.speechSynthesis)return;
     window.speechSynthesis.cancel();
@@ -60,7 +61,7 @@ export default function Mentor(){
     try{const status=await request('status');setNaturalVoiceAvailable(status.tts && status.tts!=='browser');}catch{setNaturalVoiceAvailable(false);}
     setCalling(true);
   }
-  if(calling)return <div className="fixed inset-0"><CallScreen user={user} onEnded={()=>{setCalling(false);setLater(true);}}/></div>;
+  if(calling)return <div className="fixed inset-0"><CallScreen user={user} onEnded={result=>{setRecap(result.recap);setCalling(false);setLater(true);load();}}/></div>;
   const choice=(label,fields)=> <button key={label} type="button" disabled={busy} onClick={()=>answer({text:label,...fields,voice:false})}>{label}</button>;
   return <main className="mentor"><header><strong>Kiki<span>.</span></strong><span>{say('Speaking practice','बोलने का अभ्यास')}</span></header><article>
     {!state?<><h1>Kiki</h1><button onClick={load}>{error||'Loading…'}</button></>:
@@ -83,9 +84,9 @@ export default function Mentor(){
     <label htmlFor="mentor-answer">{say('Your own words','अपने शब्दों में')}</label><input id="mentor-answer" maxLength={1500} value={text} onChange={e=>{setText(e.target.value);setSpoken(false);}}/>
     <div>{browserSttSupported&&<button type="button" disabled={busy} onClick={toggleMic}>{mic?say('Finish recording','रिकॉर्डिंग समाप्त करें'):say('Record answer','बोलकर जवाब दें')}</button>}
     <button className="mentor-primary" disabled={busy||mic||!text.trim()}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
-    <><p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>
+    <>{recap?.phrases?.length>0 && <section><h2>{say('Today you said','आज आपने कहा')}</h2>{recap.phrases.map(phrase=><p key={phrase}>{phrase}</p>)}</section>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
     <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
-    <button className="mentor-primary" onClick={startCall}>{say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
+    <button className="mentor-primary" onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
     {later?<p>{say('Your answers are saved on this browser.','आपके जवाब सहेज लिए गए हैं।')}</p>:<button onClick={()=>setLater(true)}>{say('Later','बाद में')}</button>}</>}
     {error&&<p role="alert">{error}</p>}</>}</article></main>;
 }
