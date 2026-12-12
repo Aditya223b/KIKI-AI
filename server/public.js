@@ -34,7 +34,7 @@ export function landingServer(app) {
     app.handle(req,res,next);
   });
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
-  site.get(['/','/practice','/mentor'],(req,res)=>{
+  site.get(['/','/practice','/mentor','/u/:token'],(req,res)=>{
     if (req.path==='/practice' && !session(req)) return res.redirect('/');
     res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(config.webDist,'index.html'),'utf8')
       .replace('<head>', '<head><meta name="kiki-site" content="learners">'));

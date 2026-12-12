@@ -1,0 +1,143 @@
+.learning-plan {
+  min-height: 100dvh;
+  background: white;
+  color: #17151b;
+  font-family: system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.learning-plan header {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  background: #17151b;
+  color: white;
+  padding: 1rem max(5vw, calc((100vw - 680px) / 2));
+  font-size: 0.9rem;
+}
+.learning-plan header b {
+  font-size: 1.9rem;
+  letter-spacing: -0.09em;
+}
+.learning-plan header span {
+  color: #ff6b5b;
+}
+.learning-plan article {
+  max-width: 720px;
+  margin: auto;
+  padding: 24px 18px 56px;
+}
+.learning-plan section {
+  margin: 28px 0;
+}
+.goal-panel,
+.practice-card {
+  border-radius: 16px;
+  padding: 20px;
+  background: #f4f2ff;
+  border: 1px solid #d7d2fb;
+}
+.goal-panel small,
+.learning-plan li > b {
+  color: #3730a3;
+  font-weight: 700;
+}
+.goal-panel h1,
+.learning-plan article > h1 {
+  font-size: clamp(2rem, 6vw, 3rem);
+  font-weight: 750;
+  letter-spacing: -0.055em;
+  line-height: 1.15;
+  margin: 0.35em 0;
+}
+.goal-panel blockquote {
+  font-size: 1.18rem;
+}
+.goal-panel p,
+.learning-plan section > p {
+  margin: 0.7rem 0;
+  color: #504d60;
+}
+.learning-plan h2,
+.practice-card h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.learning-plan dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.learning-plan dl div {
+  border-top: 4px solid #7c6cf2;
+  padding: 0.6rem 0.25rem;
+}
+.learning-plan dl div:nth-child(2) {
+  border-color: #ff6b5b;
+}
+.learning-plan dl div:nth-child(3) {
+  border-color: #ffc93c;
+}
+.learning-plan dt {
+  font-size: 0.84rem;
+}
+.learning-plan dd {
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+.learning-plan ol,
+.learning-plan ul {
+  padding: 0;
+  margin-top: 10px;
+}
+.learning-plan ol li {
+  display: grid;
+  grid-template-columns: 5rem 1fr;
+  border-top: 1px solid #ddd8ee;
+  padding: 12px 0;
+}
+.learning-plan li small {
+  display: block;
+  color: #3730a3;
+  margin-top: 3px;
+}
+.learning-plan ul li {
+  display: inline-block;
+  padding: 7px 12px;
+  margin: 3px;
+  border-radius: 12px;
+  background: #efedff;
+}
+.learning-plan summary {
+  cursor: pointer;
+  padding: 12px 0;
+}
+.practice-card {
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.practice-card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.practice-card blockquote {
+  font-size: 1.15rem;
+  padding-left: 12px;
+  margin: 8px 0;
+  border-left: 3px solid #7c6cf2;
+}
+.practice-card p {
+  margin: 0.65rem 0;
+}
+.plan-link,
+.learning-plan button {
+  display: inline-block;
+  background: #3730a3;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 9px;
+  margin-top: 8px;
+  font-weight: 600;
+}

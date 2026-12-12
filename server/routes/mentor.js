@@ -11,6 +11,8 @@ import turn from './turn.js';
 import tts from './tts.js';
 import status from './status.js';
 
+import { latestProgress, readPlan } from '../services/mentorPlan.js';
+
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
 db.transaction(()=>{
@@ -30,9 +32,16 @@ function current(req) {
 }
 function snapshot(user) {
   if (!user) return {step:0};
-  const completed = db.prepare('SELECT 1 FROM mentor_calls m JOIN calls c ON c.id=m.call_id WHERE c.user_id=? AND c.ended_at IS NOT NULL LIMIT 1').get(user.id);
-  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(completed)};
+  const progress = latestProgress(user);
+  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress};
 }
+router.get('/plans/:token',async(req,res,next)=>{
+  try {
+    const plan=await readPlan(req.params.token);
+    res.set('X-Robots-Tag','noindex, nofollow');
+    return plan ? res.json(plan) : res.sendStatus(404);
+  } catch(error){ next(error); }
+});
 router.get('/session',(req,res)=>res.json(snapshot(current(req))));
 router.post('/begin',(req,res)=>{
   const existing=current(req);
