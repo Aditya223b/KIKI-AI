@@ -4,6 +4,7 @@ import {setNaturalVoiceAvailable} from './voice/player.js';
 import {ProgressCard,Allowance} from './PersonalPlan.jsx';
 import CallScreen from './screens/CallScreen.jsx';
 import copy from './mentorQuestions.json';
+import {sayFor,startLine} from './mentorI18n.js';
 import './mentor.css';
 
 const languages=['Hindi','English','Tamil','Telugu','Other'];
@@ -22,13 +23,16 @@ export default function Mentor(){
   const [mic,setMic]=useState(false),[spoken,setSpoken]=useState(false),[calling,setCalling]=useState(false),[later,setLater]=useState(false);
   const questionAudio=useRef(null);
   const [reading,setReading]=useState(false);
+  // Optional intro clip: shown only once it loads, silently skipped if the file is missing.
+  const [intro,setIntro]=useState('loading');
   const recorder=useRef(null),lock=useRef(false);
   async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
   useEffect(()=>{load();return()=>{recorder.current?.abort();questionAudio.current?.pause();};},[]);
   const step=state?.step||1, user=state?.user,lang=user?.comfort_language;
-  const say=(en,hi)=>lang==='English'?en:lang==='Hindi'?hi:hi+' / '+en;
+  const say=sayFor(lang);
   const q=step===1?copy[0].join(' / '):step<=5?say(...copy[step-1]):state?.returningCaller?say('Ready for your next call?', 'अगली कॉल के लिए तैयार हैं?'):say('Shall we start a five-minute call?', 'क्या अभी पाँच मिनट की कॉल शुरू करें?');
-  const clipLanguage=step===1?'both':lang==='Hindi'?'hi':lang==='English'?'en':'both';
+  // Tamil and Telugu learners hear the English recording that follows their own text.
+  const clipLanguage=step===1?'both':lang==='Hindi'?'hi':lang==='English'||startLine[lang]?'en':'both';
   function stopReading(){
     const audio=questionAudio.current;
     if(audio){audio.pause();audio.currentTime=0;}
@@ -76,6 +80,8 @@ export default function Mentor(){
   return <main className="mentor"><header><strong>Kiki<span>.</span></strong><span>{say('Speaking practice','बोलने का अभ्यास')}</span></header><article>
     {!state?<><h1>Kiki</h1><button onClick={load}>{error||'Loading…'}</button></>:
     <><div className="mentor-track" aria-label={step+'/5'}>{copy.map((_,i)=><i key={i} className={i<step?'filled':''}/>)}</div>
+    {step===1 && !state.step && intro!=='failed' && <video className="mentor-intro" hidden={intro!=='ready'} src="/kiki-intro.mp4" controls playsInline preload="metadata"
+      onLoadedMetadata={()=>setIntro('ready')} onError={()=>setIntro('failed')} aria-label="Meet Kiki (intro video)"/>}
     <small>{step<=5?say('Question '+step+' of 5','सवाल '+step+' / 5'):say('Ready to practise','अभ्यास के लिए तैयार')}</small><h1>{q}</h1>
     {step<=5 && <>
       <audio key={step+'-'+clipLanguage} ref={questionAudio} preload="none" src={'/mentor-voice/'+step+'-'+clipLanguage+'.m4a'}
@@ -99,7 +105,7 @@ export default function Mentor(){
     <div>{browserSttSupported&&<button type="button" disabled={busy} onClick={toggleMic}>{mic?say('Finish recording','रिकॉर्डिंग समाप्त करें'):say('Record answer','बोलकर जवाब दें')}</button>}
     <button className="mentor-primary" disabled={busy||mic||!text.trim()}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
     <><Allowance bank={state.allowance} say={say}/>{state.progress && <ProgressCard card={state.progress} say={say}/>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
-    <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
+    <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':startLine[lang]||'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
     <button className="mentor-primary" disabled={Boolean(state.allowance?.reason)} onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
     {later?<p>{say('Your answers are saved on this browser.','आपके जवाब सहेज लिए गए हैं।')}</p>:<button onClick={()=>setLater(true)}>{say('Later','बाद में')}</button>}</>}
     {error&&<p role="alert">{error}</p>}</>}</article></main>;

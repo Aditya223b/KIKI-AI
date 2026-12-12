@@ -68,9 +68,14 @@ export function learnerId(secret, peer) {
   return createHmac('sha256', secret).update(peer).digest('hex');
 }
 
+const ENTRY = /^(?:hi|hello|hey|नमस्ते|namaste)(?:[\s,]+kiki(?:\s*[·•:,.\-–—]?\s*([a-z]+\s?\d+|[a-z0-9_-]{3,20}))?)?[!.\s]*$/iu;
+
 export async function replyToNote({ id, text, typed, durationMs }, post = api) {
   const profile = await post('user', { id });
-  if (profile.messages.every(m => m.role === 'kiki') && /^(hi|hello|hey|नमस्ते|namaste)[!.\s]*$/iu.test(text)) {
+  // "Hi", "Hi Kiki", or "Hi Kiki · NIT2026" (a partner or campaign code from a poster or QR).
+  const entry = ENTRY.exec(String(text || '').trim());
+  if (entry?.[1]) await post('user/source', { id, code: entry[1].replace(/\s+/g, '') }).catch(() => {});
+  if (profile.messages.every(m => m.role === 'kiki') && entry) {
     return profile.messages.map(m => m.text);
   }
   const result = await post('turn', { userId: id, mode: 'chat', text, typed, durationMs, channel: 'whatsapp' });

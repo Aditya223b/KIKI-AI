@@ -37,8 +37,10 @@ function offers(user) {
     ? (Date.parse(user.deadline_date) - Date.parse(today)) / day
     : null;
   const days = Math.max(1, remaining ?? user.plan_length_days ?? 7);
+  // A deadline, or a practice period the learner picked, is matched by the goal plan.
   const recommended =
-    remaining !== null && remaining >= 0
+    (remaining !== null && remaining >= 0) ||
+    (remaining === null && user.plan_length_days)
       ? 'goal'
       : days <= 7
         ? 'week'

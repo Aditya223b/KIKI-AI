@@ -9,6 +9,7 @@ import * as player from '../voice/player.js';
 import { browserSttSupported } from '../voice/browserStt.js';
 import { isAndroid, openMic } from '../voice/recorder.js';
 import { listenForTurn } from '../voice/turn.js';
+import { localize } from '../mentorI18n.js';
 
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
 const TIME_UP_LINE = "Time's up for today! Kal phir baat karte hain. Bye!";
@@ -308,7 +309,7 @@ export default function CallScreen({ user, onEnded }) {
         }
         if (turn.abortReason === 'silence') {
           const line = mentor
-            ? (user.comfort_language === 'Hindi' ? 'आराम से बोलिए। चाहें तो अपना जवाब लिख भी सकते हैं।' : 'Take your time. You can also type your reply.')
+            ? (user.comfort_language === 'Hindi' ? 'आराम से बोलिए। चाहें तो अपना जवाब लिख भी सकते हैं।' : localize('Take your time. You can also type your reply.', user.comfort_language) || 'Take your time. You can also type your reply.')
             : silenceStage === 0 ? lines.takeYourTime : lines.easyQuestion;
           silenceStage += 1;
           pendingPrompts.push(line);
@@ -414,7 +415,7 @@ export default function CallScreen({ user, onEnded }) {
         if (mentor) {
           listenerRef.current?.abort();
           player.stop();
-          const farewell = user.comfort_language === 'Hindi' ? 'आज का समय पूरा हुआ। फिर बात करेंगे!' : 'Our time is up. Thanks for practising with me!';
+          const farewell = user.comfort_language === 'Hindi' ? 'आज का समय पूरा हुआ। फिर बात करेंगे!' : localize('Our time is up. Thanks for practising with me!', user.comfort_language) || 'Our time is up. Thanks for practising with me!';
           addCaption({id:'timeup',role:'kiki',text:farewell});
           runToken.current = null;
           Promise.race([kikiSays({id:'timeup',text:farewell}),new Promise(resolve=>setTimeout(resolve,3500))]).then(()=>endRef.current('time'));

@@ -40,3 +40,23 @@ test('the voice worker sends mixed-language audio to Sarvam and reads its transc
   });
   assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg',3),'आज मेरा interview है।');
 });
+
+test('"Hi Kiki · CODE" records the entry code and plays the introduction', async () => {
+  for (const [text, code] of [['Hi Kiki · NIT2026', 'NIT2026'], ['hi kiki NIT2026!', 'NIT2026'], ['Hi Kiki, NIT 2026', 'NIT2026'], ['Hello Kiki: speak26', 'speak26']]) {
+    const calls = [];
+    const post = async (path, body) => {
+      calls.push([path, body]);
+      return path === 'user' ? { messages: [{ role: 'kiki', text: "What's your name?" }] } : {};
+    };
+    assert.deepEqual(await replyToNote({ id: 'learner-1', text }, post), ["What's your name?"]);
+    assert.deepEqual(calls[1], ['user/source', { id: 'learner-1', code }]);
+  }
+});
+
+test('plain "Hi Kiki" and "Hi Priya" record no entry code', async () => {
+  const seen = [];
+  const post = async (path, body) => { seen.push(path); return path === 'user' ? { messages: [{ role: 'kiki', text: 'Hello!' }] } : { messages: [] }; };
+  await replyToNote({ id: 'learner-1', text: 'Hi Kiki' }, post);
+  await replyToNote({ id: 'learner-1', text: 'Hi Priya' }, post);
+  assert.ok(!seen.includes('user/source'));
+});

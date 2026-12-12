@@ -5,6 +5,7 @@ import {allowance,reserve} from './minutesBank.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
+import { localLine, callLines } from './mentorI18n.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS mentor_calls (
@@ -57,12 +58,13 @@ const examples = {
   abroad: ['I need a room.', 'room', 'taxi'],
   personal: ['I went to the market.', 'market', 'park'],
 };
-const line = (u, en, hi) =>
+// English, Hindi, Tamil or Telugu; other comfort languages hear Hindi then English.
+const line = (u, en, hi, dynamic) =>
   u.comfort_language === 'English'
     ? en
     : u.comfort_language === 'Hindi'
       ? hi
-      : hi + ' ' + en;
+      : localLine(u.comfort_language, en, dynamic) || hi + ' ' + en;
 export function missionFor(user, now = Date.now()) {
   const category = Object.hasOwn(missions, user.goal_category)
     ? user.goal_category
@@ -124,6 +126,7 @@ export const startExercise = db.transaction((user) => {
         user,
         `We have ${timeEn}. You can start in your own language.`,
         `हमारे पास ${timeHi} हैं। अपनी भाषा में बताइए।`,
+        callLines.start(callLines.time(seconds)),
       ) +
       ' ' +
       mission.prompt;
@@ -178,7 +181,7 @@ async function buildPattern(user, state, text) {
         temperature: 0,
         maxTokens: 120,
         system:
-          'Translate the latest learner idea faithfully into a short natural English practice sentence. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
+          'Translate the latest learner idea faithfully into a short natural English practice sentence. Keep the learner\'s own topic and words; the mission is only background and must never replace what they said. If they ask for something (for example "write my essay"), the sentence is them saying that same request politely. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
         messages: [
           {
             role: 'user',
@@ -246,7 +249,7 @@ export async function exerciseTurn(user, call, input) {
   const spoken = String(input.text || '')
     .trim()
     .slice(0, 1500);
-  const tell = (en, hi) => line(user, en, hi);
+  const tell = (en, hi, dynamic) => line(user, en, hi, dynamic);
   const expired = () =>
     Date.now() >= Date.parse(call.started_at) + row.seconds * 1000;
   const terminal = () => ({
@@ -306,6 +309,7 @@ export async function exerciseTurn(user, call, input) {
       ? tell(
           `Did you mean “${spoken.slice(0, 100)}”? Please say the sentence again.`,
           `क्या आपने “${spoken.slice(0, 100)}” कहा? एक बार फिर कहिए।`,
+          callLines.didYouMean(spoken.slice(0, 100)),
         )
       : tell(
           'I missed that. Could you say it again?',
@@ -377,6 +381,7 @@ export async function exerciseTurn(user, call, input) {
       state.text = tell(
         `Yes! Now try the same sentence with “${swap}” in place of “${slot}”.`,
         `बिलकुल! अब “${slot}” की जगह “${swap}” लगाकर कहिए।`,
+        callLines.swap(slot, swap),
       );
       if (!input.typed) credit = sentence;
     } else {
