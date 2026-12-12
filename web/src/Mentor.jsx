@@ -4,6 +4,7 @@ import {setNaturalVoiceAvailable} from './voice/player.js';
 import {ProgressCard,Allowance} from './PersonalPlan.jsx';
 import CallScreen from './screens/CallScreen.jsx';
 import copy from './mentorQuestions.json';
+import {sayFor,startLine} from './mentorI18n.js';
 import './mentor.css';
 
 const languages=['Hindi','English','Tamil','Telugu','Other'];
@@ -28,9 +29,10 @@ export default function Mentor(){
   async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
   useEffect(()=>{load();return()=>{recorder.current?.abort();questionAudio.current?.pause();};},[]);
   const step=state?.step||1, user=state?.user,lang=user?.comfort_language;
-  const say=(en,hi)=>lang==='English'?en:lang==='Hindi'?hi:hi+' / '+en;
+  const say=sayFor(lang);
   const q=step===1?copy[0].join(' / '):step<=5?say(...copy[step-1]):state?.returningCaller?say('Ready for your next call?', 'अगली कॉल के लिए तैयार हैं?'):say('Shall we start a five-minute call?', 'क्या अभी पाँच मिनट की कॉल शुरू करें?');
-  const clipLanguage=step===1?'both':lang==='Hindi'?'hi':lang==='English'?'en':'both';
+  // Tamil and Telugu learners hear the English recording that follows their own text.
+  const clipLanguage=step===1?'both':lang==='Hindi'?'hi':lang==='English'||startLine[lang]?'en':'both';
   function stopReading(){
     const audio=questionAudio.current;
     if(audio){audio.pause();audio.currentTime=0;}
@@ -103,7 +105,7 @@ export default function Mentor(){
     <div>{browserSttSupported&&<button type="button" disabled={busy} onClick={toggleMic}>{mic?say('Finish recording','रिकॉर्डिंग समाप्त करें'):say('Record answer','बोलकर जवाब दें')}</button>}
     <button className="mentor-primary" disabled={busy||mic||!text.trim()}>{busy?say('Saving…','सहेज रहे हैं…'):say('Continue','आगे बढ़ें')}</button></div></form></>:
     <><Allowance bank={state.allowance} say={say}/>{state.progress && <ProgressCard card={state.progress} say={say}/>}{!state.returningCaller && <p>{say('Your plan will be ready after your first call.','पहली कॉल के बाद आपकी योजना तैयार होगी।')}</p>}
-    <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
+    <p>{lang==='Hindi'?'हम हिंदी से शुरू करेंगे।':lang==='English'?'We’ll start in English.':startLine[lang]||'शुरुआत हिंदी और अंग्रेज़ी में होगी। / We’ll start in Hindi and English.'}</p>
     <button className="mentor-primary" disabled={Boolean(state.allowance?.reason)} onClick={startCall}>{state.returningCaller?say('Start practice','अभ्यास शुरू करें'):say('Start my 5-minute call','मेरी 5 मिनट की कॉल शुरू करें')}</button>
     {later?<p>{say('Your answers are saved on this browser.','आपके जवाब सहेज लिए गए हैं।')}</p>:<button onClick={()=>setLater(true)}>{say('Later','बाद में')}</button>}</>}
     {error&&<p role="alert">{error}</p>}</>}</article></main>;

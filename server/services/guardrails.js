@@ -120,6 +120,13 @@ const SOFT = {
     advice: 'Adhu oru expert kitta kekkuradhu dhaan best, naan advice kudukka maaten. Chalo, aaj kya kiya?',
     again: 'Arre, thirumbava! Naan nijama adhu pathi pesa maaten. Aaj ka best moment kya tha?',
   },
+  Telugu: {
+    politics: 'Politics aa? Daani gurinchi nenu matladanu. Sare, ee roju emi chesaru? Cheppandi!',
+    religion: 'Religion chala personal, daani gurinchi nenu matladanu. Sare, mee roju ela gadichindi?',
+    heavy: 'Hmm, ee topic nenu skip chestanu. Konchem light ga matladukundam, ee roju emi tinnaru?',
+    advice: 'Daani gurinchi oka expert ni adagadam best, nenu advice ivvalenu. Sare, ee roju emi chesaru?',
+    again: 'Arre, malli! Nenu nijanga daani gurinchi matladanu. Ee roju best moment enti?',
+  },
 };
 
 export function blockedLine(topic, motherTongue, strike = 1) {

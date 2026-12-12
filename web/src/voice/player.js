@@ -43,6 +43,7 @@ function langOf(v) {
 function scriptLang(text) {
   if (/[ऀ-ॿ]/.test(text)) return 'hi';
   if (/[஀-௿]/.test(text)) return 'ta';
+  if (/[ఀ-౿]/.test(text)) return 'te';
   if (/[ಀ-೿]/.test(text)) return 'kn';
   return 'latin';
 }

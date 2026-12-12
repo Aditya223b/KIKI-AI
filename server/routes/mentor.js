@@ -74,9 +74,9 @@ router.post('/begin',(req,res)=>{
 });
 const langs={Hindi:/hindi|हिंदी|हिन्दी/i,English:/english|अंग्रेज़?ी|इंग्लिश/i,Tamil:/tamil|तमिल|தமிழ்/i,Telugu:/telugu|तेलुगु|తెలుగు/i,Other:/other|अन्य/i};
 export function keywordGoal(s) {
-  if (/interview|job|naukri|साक्षात्कार|इंटरव्यू|नौकरी/i.test(s)) return 'job';
-  if (/ielts|college|exam|studies|पढ़ाई|परीक्षा|कॉलेज/i.test(s)) return 'study';
-  if (/abroad|visa|canada|\buk\b|gulf|विदेश|वी[जज़]+ा|कनाडा/i.test(s)) return 'abroad';
+  if (/interview|job|naukri|साक्षात्कार|इंटरव्यू|नौकरी|வேலை|நேர்காணல்|ఉద్యోగం|ఉద్యోగ|ఇంటర్వ్యూ/i.test(s)) return 'job';
+  if (/ielts|college|exam|studies|पढ़ाई|परीक्षा|कॉलेज|படிப்பு|தேர்வு|கல்லூரி|చదువు|పరీక్ష|కాలేజీ/i.test(s)) return 'study';
+  if (/abroad|visa|canada|\buk\b|gulf|विदेश|वी[जज़]+ा|कनाडा|வெளிநாடு|విదేశ/i.test(s)) return 'abroad';
   return 'personal';
 }
 const categories=['job','personal','study','abroad'];
@@ -95,9 +95,9 @@ export function deadline(text,base=today()) {
   let s=text.toLowerCase().replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
   const numberWords={one:1,two:2,three:3,five:5,seven:7,ten:10,fifteen:15,twenty:20,thirty:30,'एक':1,'दो':2,'तीन':3,'सात':7,'दस':10,'पंद्रह':15,'तीस':30};
   for(const [word,n] of Object.entries(numberWords)) s=s.replace(new RegExp('(?:^|\\s)'+word+'(?=\\s)','gu'),' '+n);
-  const period=s.match(/(\d+)\s*(weeks?|months?|हफ्ते|हफ़्ते|सप्ताह|महीन[ेा])/u);
-  if(period) s=s.replace(period[0],Number(period[1])*(/month|महीन/.test(period[2])?30:7)+' days');
-  let days=/tomorrow|कल|\bkal\b/.test(s)?1:/next week|अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह/.test(s)?7:Number(s.match(/(\d{1,3})\s*(?:days?|दिन)/)?.[1]);
+  const period=s.match(/(\d+)\s*(weeks?|months?|हफ्ते|हफ़्ते|सप्ताह|महीन[ेा]|வாரம்|வாரங்கள்|மாதம்|மாதங்கள்|వారం|వారాలు|నెల|నెలలు)/u);
+  if(period) s=s.replace(period[0],Number(period[1])*(/month|महीन|மாத|నెల/.test(period[2])?30:7)+' days');
+  let days=/tomorrow|कल|\bkal\b|நாளை|రేపు/.test(s)?1:/next week|अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह/.test(s)?7:Number(s.match(/(\d{1,3})\s*(?:days?|दिन|நாட்கள்|நாள்|రోజులు|రోజు)/u)?.[1]);
   const iso=s.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
   if(iso){const d=Date.parse(iso);if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==iso)return null;days=(d-Date.parse(base))/86400000;}
   if (!Number.isInteger(days)||days<0||days>730) return null;
@@ -120,17 +120,17 @@ router.post('/answer',async(req,res,next)=>{
     fields={goal_text:text,goal:text,goal_category:await goalCategory(text,b.choice)};
   } else if(step===3){
     // A spoken "no deadline" falls back to the shortest practice period the buttons offer.
-    const noDeadline=/no deadline|no date|koi (?:deadline|date|tareekh|tarikh) nahi|कोई तारीख़? नहीं|समय सीमा नहीं/i.test(text);
+    const noDeadline=/no deadline|no date|koi (?:deadline|date|tareekh|tarikh) nahi|कोई तारीख़? नहीं|समय सीमा नहीं|தேதி இல்லை|கடைசி தேதி இல்லை|గడువు లేదు|తేదీ లేదు/i.test(text);
     fields=b.noDeadline && [7,15,21,30].includes(b.days)?{deadline_date:null,plan_length_days:b.days}:deadline(text)||(noDeadline?{deadline_date:null,plan_length_days:7}:null);
     if(fields && noDeadline) fields.deadline_date=null;
     if(!fields) return res.status(422).json({field:'deadline'});
   } else if(step===4){
     const normalized=text.replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
-    const duration=normalized.match(/(5|10|15|five|ten|fifteen|पाँच|पांच|दस|पंद्रह)\s*(?:minutes?|mins?|मिनट)/i);
+    const duration=normalized.match(/(5|10|15|five|ten|fifteen|पाँच|पांच|दस|पंद्रह)\s*(?:minutes?|mins?|मिनट|நிமிடம்|நிமிடங்கள்|నిమిషాలు|నిమిషం)/iu);
     const slotText=duration?normalized.replace(duration[0],''):normalized;
     const time=b.time || parseCallTime(slotText).time;
     // A time with no duration ("8 baje", "evening") uses five minutes, the length of the first call.
-    const mins=b.minutes || Number(duration?.[1]) || ({five:5,ten:10,fifteen:15,'पाँच':5,'पांच':5,'दस':10,'पंद्रह':15})[duration?.[1]?.toLowerCase()] || (/minutes?|mins?|मिनट|minat/i.test(normalized)?undefined:5);
+    const mins=b.minutes || Number(duration?.[1]) || ({five:5,ten:10,fifteen:15,'पाँच':5,'पांच':5,'दस':10,'पंद्रह':15})[duration?.[1]?.toLowerCase()] || (/minutes?|mins?|मिनट|minat|நிமிட|నిమిష/i.test(normalized)?undefined:5);
     if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||'') || ![5,10,15].includes(mins)) return res.status(422).json({field:'time'});
     fields={call_time:time,preferred_minutes:mins};
   } else {

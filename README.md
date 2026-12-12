@@ -251,6 +251,8 @@ Run `node --test server/test/mentor.test.js` for the no-key acceptance test. Wit
 
 **Intro video (optional).** Put a short clip at `web/public/kiki-intro.mp4` and rebuild. It appears above the first question once it has loaded, never blocks answering, and is skipped silently if the file is missing.
 
+**Tamil and Telugu.** Learners who pick தமிழ் or తెలుగు see every onboarding screen in their language, with the English after it. In calls, Kiki gives her instructions in Tamil or Telugu and the practice sentence in English. The copy lives in `web/src/mentorI18n.js` (screens) and `server/services/mentorI18n.js` (call lines). Anything missing falls back to Hindi + English. The question recordings are English for these learners. Kiki's voice depends on the phone having a Tamil or Telugu voice; captions always show the text. Get a native speaker to review the wording before wider use.
+
 **Partner pages and codes.** `/partner/NIT2026` shows the partner's name, a start button that opens `/mentor?src=NIT2026`, and aggregate counts only. On WhatsApp, a first message of "Hi Kiki · NIT2026" records the same attribution (`source_channel` d2b, `source_code` NIT2026). Unknown codes are stored as d2c / organic, and the first code wins. Partners live in the `partners` table.
 
 ### Mentor practice calls
