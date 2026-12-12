@@ -37,6 +37,7 @@ export function landingServer(app) {
   });
   site.use('/mentor-voice',express.static(path.join(config.webDist,'mentor-voice')));
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
+  site.get('/kiki-intro.mp4',(req,res)=>res.sendFile(path.join(config.webDist,'kiki-intro.mp4'),err=>err && !res.headersSent && res.sendStatus(404)));
   site.get(['/','/practice','/mentor','/partner/:code','/u/:token','/u/:token/pay'],(req,res)=>{
     if (req.path==='/practice' && !session(req)) return res.redirect('/');
     res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(config.webDist,'index.html'),'utf8')

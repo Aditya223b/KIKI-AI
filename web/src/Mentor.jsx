@@ -22,6 +22,8 @@ export default function Mentor(){
   const [mic,setMic]=useState(false),[spoken,setSpoken]=useState(false),[calling,setCalling]=useState(false),[later,setLater]=useState(false);
   const questionAudio=useRef(null);
   const [reading,setReading]=useState(false);
+  // Optional intro clip: shown only once it loads, silently skipped if the file is missing.
+  const [intro,setIntro]=useState('loading');
   const recorder=useRef(null),lock=useRef(false);
   async function load(){try{setState(await request('session'));setError('');}catch{setError('Couldn’t connect. Tap to retry.');}}
   useEffect(()=>{load();return()=>{recorder.current?.abort();questionAudio.current?.pause();};},[]);
@@ -76,6 +78,8 @@ export default function Mentor(){
   return <main className="mentor"><header><strong>Kiki<span>.</span></strong><span>{say('Speaking practice','बोलने का अभ्यास')}</span></header><article>
     {!state?<><h1>Kiki</h1><button onClick={load}>{error||'Loading…'}</button></>:
     <><div className="mentor-track" aria-label={step+'/5'}>{copy.map((_,i)=><i key={i} className={i<step?'filled':''}/>)}</div>
+    {step===1 && !state.step && intro!=='failed' && <video className="mentor-intro" hidden={intro!=='ready'} src="/kiki-intro.mp4" controls playsInline preload="metadata"
+      onLoadedMetadata={()=>setIntro('ready')} onError={()=>setIntro('failed')} aria-label="Meet Kiki (intro video)"/>}
     <small>{step<=5?say('Question '+step+' of 5','सवाल '+step+' / 5'):say('Ready to practise','अभ्यास के लिए तैयार')}</small><h1>{q}</h1>
     {step<=5 && <>
       <audio key={step+'-'+clipLanguage} ref={questionAudio} preload="none" src={'/mentor-voice/'+step+'-'+clipLanguage+'.m4a'}

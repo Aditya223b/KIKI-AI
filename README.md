@@ -249,6 +249,10 @@ Hindi and English prompts have tap-to-hear playback. Other comfort languages use
 
 Run `node --test server/test/mentor.test.js` for the no-key acceptance test. With Docker, open `http://localhost:3000/mentor` after `docker compose up --build`.
 
+**Intro video (optional).** Put a short clip at `web/public/kiki-intro.mp4` and rebuild. It appears above the first question once it has loaded, never blocks answering, and is skipped silently if the file is missing.
+
+**Partner pages and codes.** `/partner/NIT2026` shows the partner's name, a start button that opens `/mentor?src=NIT2026`, and aggregate counts only. On WhatsApp, a first message of "Hi Kiki · NIT2026" records the same attribution (`source_channel` d2b, `source_code` NIT2026). Unknown codes are stored as d2c / organic, and the first code wins. Partners live in the `partners` table.
+
 ### Mentor practice calls
 
 The first mentor browser call lasts up to five minutes. Later sessions use the learner’s saved duration. SQLite keeps the original start time and current exercise across reconnects. An interview or exam within three days selects a rehearsal prompt. A learner preparing to move abroad practises an airport conversation close to departure.
