@@ -255,6 +255,14 @@ Run `node --test server/test/mentor.test.js` for the no-key acceptance test. Wit
 
 **Partner pages and codes.** `/partner/NIT2026` shows the partner's name, a start button that opens `/mentor?src=NIT2026`, and aggregate counts only. On WhatsApp, a first message of "Hi Kiki · NIT2026" records the same attribution (`source_channel` d2b, `source_code` NIT2026). Unknown codes are stored as d2c / organic, and the first code wins. Partners live in the `partners` table.
 
+### WhatsApp-first mentor journey
+
+On WhatsApp, "Hi", "Hi Kiki" or "Hi Kiki · CODE" starts the same journey as `/mentor`. Kiki states that she is an AI and asks the learner to confirm they are 18 or older. She then asks the five onboarding questions: comfort language, goal, deadline, call time and minutes, and an optional level check. Each question arrives as a Kiki voice note followed by a text line with numbered options. The voice note uses the bundled `/mentor-voice` recording where one matches, and TTS for Tamil and Telugu. Learners can reply with a voice note (transcribed by Sarvam), a number or text. Progress is saved per learner, so after a gap a greeting repeats the current question.
+
+When onboarding ends, and whenever the learner asks to talk, Kiki sends "Ready? Tap to talk to me 📞" with a link. The link opens the browser call signed in as that WhatsApp learner. It carries a signed token that is valid for one hour, so no login is needed. Plan and payment links work the same way. On phones without browser speech recognition, such as iPhone Safari with dictation off, the call records each turn and the server transcribes it with Sarvam (`POST /mentor-api/stt`, only during the learner's own open call). Without a Sarvam key, typed replies remain available.
+
+After every call the server queues WhatsApp messages: a text progress card, the personal plan link and the payment link. A call link follows if the learner still has minutes. Once the trial or the balance is used up, Kiki sends the payment link instead of a call link. The worker delivers this queue through `/internal/enrollment/outbox/*`, which requires `KIKI_WORKER_TOKEN`. The worker sends each message to the chat the learner last wrote from. `/mentor` in a browser remains available as a fallback. `npm test --prefix whatsapp` runs the whole journey against a keyless server.
+
 ### Mentor practice calls
 
 The first mentor browser call lasts up to five minutes. Later sessions use the learner’s saved duration. SQLite keeps the original start time and current exercise across reconnects. An interview or exam within three days selects a rehearsal prompt. A learner preparing to move abroad practises an airport conversation close to departure.
