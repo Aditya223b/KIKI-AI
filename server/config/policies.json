@@ -1,13 +1,32 @@
 {
   "updated": "2026-12-13",
   "numbers": {
-    "refundDays": 7,
-    "refundMaxUsedPercent": 10,
-    "transcriptDays": 90,
-    "unpromptedPerDay": 1,
     "minimumAge": 18,
     "helplineName": "Tele-MANAS",
-    "helplineNumber": "14416"
+    "helplineNumber": "14416",
+    "otpDigits": 6,
+    "otpValidMinutes": 5,
+    "otpMaxWrong": 3,
+    "otpLockMinutes": 15,
+    "otpPerPhonePerHour": 3,
+    "otpPerIpPerHour": 10,
+    "linkValidMinutes": 60,
+    "sessionDays": 30,
+    "unpromptedPerDay": 1,
+    "quietStart": "21:30",
+    "quietEnd": "08:00",
+    "unpaidReminderHours": 2,
+    "renewalDaysBefore": 2,
+    "lowMinutesThreshold": 5,
+    "trialDays": 7,
+    "trialDailyMinutes": 30,
+    "topupGraceDays": 7,
+    "callWarningSeconds": 60,
+    "callIdleCloseSeconds": 30,
+    "sttMissesBeforeTyping": 2,
+    "refundDays": 7,
+    "refundMaxUsedPercent": 10,
+    "transcriptDays": 90
   },
   "sections": [
     {
@@ -19,6 +38,9 @@
         },
         {
           "text": "The trial ends {trialDays} days after your first call."
+        },
+        {
+          "text": "Your first call is up to {trialMinutes} minutes."
         }
       ]
     },
@@ -27,7 +49,7 @@
       "title": "Minutes",
       "items": [
         {
-          "text": "Minutes are counted per second, from when the call connects to when it ends."
+          "text": "Minutes are counted per second on Kiki’s server, from when the call connects to when it ends. If your connection drops, the call closes after {callIdleCloseSeconds} seconds and only the time used is counted."
         },
         {
           "text": "Your daily limit is your plan’s minutes per day ({deadlineMinutesPerDay} on the deadline plan, {intensiveMinutesPerDay} on intensive). The day resets at midnight India time. The free trial allows up to {dailyCapMinutes} minutes a day."
@@ -54,7 +76,7 @@
           "text": "If you ask Kiki for a time, like “call me at 6”, that one message is sent even inside quiet hours."
         },
         {
-          "text": "Reply “stop” on WhatsApp, or tap Pause on your dashboard, to pause reminders. Your minutes are not affected."
+          "text": "Reply “stop” (or “band karo”) on WhatsApp, or tap Pause on your dashboard, to pause messages until you write to Kiki again. Your minutes are not affected."
         }
       ]
     },
@@ -86,6 +108,9 @@
         {
           "text": "Full refund within {refundDays} days of buying if you have used less than {refundMaxUsedPercent}% of the plan.",
           "draft": true
+        },
+        {
+          "text": "Need a refund? Message us on WhatsApp."
         }
       ]
     },
@@ -104,6 +129,9 @@
           "text": "You can edit, delete and download your memory map on your dashboard."
         },
         {
+          "text": "You can download everything Kiki holds about you (profile, memory map, scores, calls and payments) from your dashboard."
+        },
+        {
           "text": "“Delete my data” on your dashboard removes your account, calls, messages, memory map, scores and settings. Payments are kept only as anonymous records (amount, date and payment ID)."
         }
       ]
@@ -120,8 +148,24 @@
         },
         {
           "text": "If you are in crisis or thinking of harming yourself, call {helplineName} on {helplineNumber}. It is free and open 24×7."
+        },
+        {
+          "text": "Kiki helps with English practice only. She doesn’t give medical, legal or financial advice."
         }
       ]
     }
+  ],
+  "unpromptedPriority": [
+    "deadline_warmup",
+    "missed_call",
+    "daily_checkin",
+    "low_minutes",
+    "unpaid_plan",
+    "renewal"
+  ],
+  "draftNumbers": [
+    "refundDays",
+    "refundMaxUsedPercent",
+    "transcriptDays"
   ]
 }

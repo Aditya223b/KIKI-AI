@@ -1,11 +1,9 @@
 // "Delete my data" and the public policies text.
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { bankLimits } from './minutesBank.js';
-import { QUIET_START, QUIET_END } from './whatsappJourney.js';
 import { pricing } from './quotes.js';
-import { TOPUP_GRACE_MS } from './minutesBank.js';
+import { policySource as source } from './policy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS payments_anonymised (
   id TEXT PRIMARY KEY, amount INTEGER NOT NULL, created_at INTEGER NOT NULL, provider_ref TEXT
@@ -46,7 +44,6 @@ export const deleteLearner = db.transaction((id) => {
   return db.prepare('DELETE FROM users WHERE id=?').run(id).changes > 0;
 });
 
-const source = JSON.parse(readFileSync(new URL('../config/policies.json', import.meta.url), 'utf8'));
 
 // The policies with every {number} filled in: from policies.json, and the live limits the
 // minutes bank and reminders use, so the page never disagrees with billing.
@@ -59,8 +56,6 @@ export function policies() {
     trialTotalMinutes: bank.trialCalls * bank.trialMinutes,
     trialDays: bank.trialDays,
     dailyCapMinutes: bank.dailyMinutes,
-    quietStart: QUIET_START,
-    quietEnd: QUIET_END,
     deadlinePerDay: pricing.deadline.perDayInr,
     deadlineMinutesPerDay: pricing.deadline.minutesPerDay,
     intensivePerDay: pricing.intensive.perDayInr,
@@ -71,7 +66,6 @@ export function policies() {
     month30Days: pricing.noDeadline.days,
     topupPrice: pricing.topup.priceInr,
     topupMinutes: pricing.topup.minutes,
-    topupGraceDays: TOPUP_GRACE_MS / 86400000,
   };
   const fill = (text) => text.replace(/\{(\w+)\}/g, (m, key) => (key in numbers ? String(numbers[key]) : m));
   return {

@@ -3,11 +3,12 @@
 // signed with a server secret; the page exchanges it for the usual mentor session cookie.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db } from '../db.js';
+import { rules } from './policy.js';
 
 db.exec('CREATE TABLE IF NOT EXISTS app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
 db.prepare("INSERT OR IGNORE INTO app_secrets VALUES ('call_link', ?)").run(randomBytes(32).toString('hex'));
 
-export const LINK_TTL_MS = 60 * 60 * 1000; // one hour
+export const LINK_TTL_MS = rules.linkValidMs;
 
 function secret() {
   return process.env.KIKI_LINK_SECRET || db.prepare("SELECT value FROM app_secrets WHERE name='call_link'").get().value;

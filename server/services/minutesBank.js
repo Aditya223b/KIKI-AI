@@ -8,8 +8,8 @@
 // A top-up bought in the 7 days after the trial ends, with no plan, lives on a "topup" row
 // (minutes_per_day 0) that ends with that grace window.
 // Legacy plans (minutes_per_day NULL) keep the standard daily cap, KIKI_DAILY_MINUTES.
-import { readFileSync } from 'node:fs';
 import { db } from '../db.js';
+import { rules } from './policy.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS minute_plans(
@@ -32,14 +32,13 @@ db.exec(`
   if (!has('minute_credits', 'kind')) db.exec("ALTER TABLE minute_credits ADD COLUMN kind TEXT NOT NULL DEFAULT 'plan'");
 }
 
-const trialConfig = JSON.parse(readFileSync(new URL('../config/pricing.json', import.meta.url), 'utf8')).trial || {};
 function setting(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
 const dayMs = 86400000,
   indiaOffset = 19800000;
-export const TOPUP_GRACE_MS = 7 * dayMs;
+export const TOPUP_GRACE_MS = rules.topupGraceMs;
 function dayBounds(now) {
   const day = Math.floor((now + indiaOffset) / dayMs);
   return {
@@ -49,13 +48,14 @@ function dayBounds(now) {
   };
 }
 
-// The limits allowance() applies. Env settings override pricing.json's trial.
+// The limits allowance() applies, from policies.json and pricing.json's trial. An operator can
+// still override them with the KIKI_* settings (for a test deployment); nothing else types them.
 export function bankLimits() {
   return {
-    dailyMinutes: setting('KIKI_DAILY_MINUTES', 30),
-    trialCalls: setting('KIKI_TRIAL_CALLS', trialConfig.calls || 2),
-    trialMinutes: setting('KIKI_TRIAL_MINUTES', trialConfig.minutesPerCall || 5),
-    trialDays: setting('KIKI_TRIAL_DAYS', 7),
+    dailyMinutes: setting('KIKI_DAILY_MINUTES', rules.trialDailyMinutes),
+    trialCalls: setting('KIKI_TRIAL_CALLS', rules.trialCalls),
+    trialMinutes: setting('KIKI_TRIAL_MINUTES', rules.trialMinutesPerCall),
+    trialDays: setting('KIKI_TRIAL_DAYS', rules.trialDays),
   };
 }
 

@@ -6,6 +6,7 @@ import { checkGuardrails, LINES } from './guardrails.js';
 import { allowance } from './minutesBank.js';
 import { quotePlans } from './quotes.js';
 import { dashboardLink } from './callLink.js';
+import { rules } from './policy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
   learner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, stage TEXT NOT NULL,
@@ -14,7 +15,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
   CREATE TABLE IF NOT EXISTS wa_links (digest TEXT PRIMARY KEY, learner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);`);
 // Learner call settings from the dashboard. Quiet hours run overnight from quiet_start to
 // quiet_end (India time): no unprompted message then, nor while paused.
-export const QUIET_START = '21:30', QUIET_END = '08:00';
+export const QUIET_START = rules.quietStart, QUIET_END = rules.quietEnd;
 {
   const cols = new Set(db.prepare('PRAGMA table_info(wa_journey)').all().map(c => c.name));
   if (!cols.has('quiet_start')) db.exec(`ALTER TABLE wa_journey ADD COLUMN quiet_start TEXT DEFAULT '${QUIET_START}'`);
