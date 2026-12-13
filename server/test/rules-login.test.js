@@ -127,7 +127,7 @@ test('a link Kiki sends lasts one hour from when it is sent, not from when it wa
   freezeAt(t, asked);
   db.prepare('DELETE FROM outbound_notes').run();
   readyLearner('link-learner', '+919800003001');
-  assert.match(journeyReply('link-learner', 'tomorrow at 6 AM', false, asked), /6 AM|06:00/);
+  assert.equal(journeyReply('link-learner', 'tomorrow at 6 AM', false, asked), 'Done, 6 AM tomorrow ⏰');
   const due = Date.parse('2026-12-16T06:00:00+05:30');
   queueDue(due);
   const queued = db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload;

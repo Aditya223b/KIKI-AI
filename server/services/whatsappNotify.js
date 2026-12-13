@@ -6,6 +6,7 @@ import { onCallFinished } from './finishCall.js';
 import { latestProgress } from './mentorPlan.js';
 import { allowance } from './minutesBank.js';
 import { link } from './callLink.js';
+import { logOutbound } from './messaging.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_outbox (
   id INTEGER PRIMARY KEY, learner TEXT NOT NULL, payload TEXT NOT NULL,
@@ -41,6 +42,7 @@ export function queueFollowUp(user) {
   const add = db.prepare('INSERT INTO wa_outbox(learner,payload,available,expires) VALUES (?,?,?,?)');
   const replies = followUp(users.get(user.id));
   for (const reply of replies) add.run(user.id, JSON.stringify(reply), now, now + 86400000);
+  if (replies.length) logOutbound(user.id, 'recap', 'after_call', { now });
   return replies.length;
 }
 

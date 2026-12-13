@@ -7,6 +7,7 @@ import { db, users } from '../db.js';
 import { rules } from '../services/policy.js';
 import { setSessionCookie } from '../services/cookies.js';
 import { renderLinks } from '../services/callLink.js';
+import { logOutbound } from '../services/messaging.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -113,6 +114,7 @@ enrollment.post('/verify', (req,res) => {
     if (joinJourney(id)) {
       recordSource(id,attempt.entry_code);
       enqueue.run(attempt.phone,intro,'voice',null,now,now+86400000);
+      logOutbound(id,'welcome','verified_signup',{now});
     }
     db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),id,now+sessionAge);
   })();

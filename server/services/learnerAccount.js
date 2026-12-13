@@ -34,11 +34,12 @@ export const deleteLearner = db.transaction((id) => {
   for (const table of ['plans', 'messages', 'memory_facts', 'memory_graphs', 'learner_phrases', 'learner_patterns',
     'memory_forgotten', 'words', 'calls', 'mentor_sessions'])
     run(table, `DELETE FROM ${table} WHERE user_id=?`, id);
-  for (const table of ['login_sessions', 'login_attempts', 'wa_outbox', 'wa_links', 'wa_journey', 'wa_learners', 'enrollments'])
+  for (const table of ['login_sessions', 'login_attempts', 'wa_outbox', 'wa_links', 'wa_journey', 'wa_learners', 'outbound_log', 'enrollments'])
     run(table, `DELETE FROM ${table} WHERE learner=?`, id);
   for (const phone of phones) {
     run('outbound_notes', 'DELETE FROM outbound_notes WHERE phone=?', phone);
     run('login_attempts', 'DELETE FROM login_attempts WHERE phone=?', phone);
+    run('otp_locks', 'DELETE FROM otp_locks WHERE phone=?', phone);
     run('login_link_requests', 'DELETE FROM login_link_requests WHERE phone=?', phoneDigest(phone));
   }
   return db.prepare('DELETE FROM users WHERE id=?').run(id).changes > 0;

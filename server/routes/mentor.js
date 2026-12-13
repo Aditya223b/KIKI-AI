@@ -25,6 +25,7 @@ import { buildDashboard, SECTIONS } from '../services/dashboard.js';
 import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
 import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
 import { link, linkLifetime } from '../services/callLink.js';
+import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
 import { rules } from '../services/policy.js';
 import { setSessionCookie, clearSessionCookies } from '../services/cookies.js';
@@ -162,12 +163,12 @@ router.post('/login-link',(req,res)=>{
   const now=Date.now(), byPhone=phoneDigest(phone), byIp=digest('ip:'+(req.ip||'local'));
   const limited=db.transaction(()=>{
     db.prepare('DELETE FROM login_link_requests WHERE created<?').run(now-3600000);
-    if(db.prepare('SELECT count(*) n FROM login_link_requests WHERE phone=?').get(byPhone).n>=3 ||
-       db.prepare('SELECT count(*) n FROM login_link_requests WHERE ip=?').get(byIp).n>=20) return true;
+    if(db.prepare('SELECT count(*) n FROM login_link_requests WHERE phone=?').get(byPhone).n>=rules.otpPerPhonePerHour ||
+       db.prepare('SELECT count(*) n FROM login_link_requests WHERE ip=?').get(byIp).n>=rules.otpPerIpPerHour) return true;
     db.prepare('INSERT INTO login_link_requests VALUES(?,?,?)').run(byPhone,byIp,now);
     const learner=db.prepare('SELECT e.learner FROM enrollments e JOIN users u ON u.id=e.learner WHERE e.phone=? AND u.mentor_step>0').get(phone)?.learner;
-    if(learner) db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'link',?,?)")
-      .run(phone,'Here is your private Kiki dashboard link. It works for '+linkLifetime()+': '+link('me'),now,now+15*60000);
+    if(learner) queueNote(learner,'Here is your private Kiki dashboard link. It works for '+linkLifetime()+': '+link('me'),'link',
+      {kind:'login_link',reason:'learner_asked',now,ttl:rules.requestedWindowMs});
     return false;
   })();
   if(limited) return res.status(429).json({error:'Too many requests. Try again in an hour.'});

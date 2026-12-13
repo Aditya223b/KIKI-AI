@@ -26,7 +26,9 @@
     "sttMissesBeforeTyping": 2,
     "refundDays": 7,
     "refundMaxUsedPercent": 10,
-    "transcriptDays": 90
+    "transcriptDays": 90,
+    "missedCallAfterMinutes": 60,
+    "requestedSendWindowMinutes": 15
   },
   "sections": [
     {
@@ -167,5 +169,11 @@
     "refundDays",
     "refundMaxUsedPercent",
     "transcriptDays"
-  ]
+  ],
+  "partOfDay": {
+    "morning": "08:00",
+    "afternoon": "14:00",
+    "evening": "18:00",
+    "night": "20:00"
+  }
 }
