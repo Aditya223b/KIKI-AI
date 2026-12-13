@@ -90,6 +90,50 @@ if (!factCols.includes('category')) db.exec('ALTER TABLE memory_facts ADD COLUMN
 if (!factCols.includes('about')) db.exec('ALTER TABLE memory_facts ADD COLUMN about TEXT');
 if (!factCols.includes('call_id')) db.exec('ALTER TABLE memory_facts ADD COLUMN call_id INTEGER');
 
+// Memory map for English-coaching learners: phrases on their way to "owned", speaking
+// patterns to fix, and items the learner deleted (so they are never re-added).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS learner_phrases (
+    id            INTEGER PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    phrase        TEXT NOT NULL COLLATE NOCASE,
+    status        TEXT NOT NULL DEFAULT 'learning' CHECK (status IN ('learning','owned')),
+    uses          INTEGER NOT NULL DEFAULT 0,
+    days          TEXT NOT NULL DEFAULT '[]', -- JSON list of YYYY-MM-DD (Asia/Kolkata) it was said on
+    first_call_id INTEGER,
+    last_used_at  TEXT,
+    created_at    TEXT,
+    UNIQUE (user_id, phrase)
+  );
+  CREATE TABLE IF NOT EXISTS learner_patterns (
+    id           INTEGER PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    said         TEXT NOT NULL,
+    better       TEXT NOT NULL COLLATE NOCASE,
+    count        INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL DEFAULT 'open', -- 'open' | 'fixed'
+    fixed_calls  INTEGER NOT NULL DEFAULT 0,   -- later calls where the learner said the better form
+    last_call_id INTEGER,
+    last_seen_at TEXT,
+    created_at   TEXT,
+    UNIQUE (user_id, kind, better)
+  );
+  CREATE TABLE IF NOT EXISTS memory_forgotten (
+    user_id TEXT NOT NULL,
+    kind    TEXT NOT NULL, -- 'fact' | 'phrase' | 'pattern'
+    key     TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (user_id, kind, key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_phrases_user  ON learner_phrases(user_id);
+  CREATE INDEX IF NOT EXISTS idx_patterns_user ON learner_patterns(user_id);
+`);
+const callCols = db.prepare('PRAGMA table_info(calls)').all().map((c) => c.name);
+if (!callCols.includes('memory_processed_at')) db.exec('ALTER TABLE calls ADD COLUMN memory_processed_at TEXT');
+// The learner's next big moment ("HR interview at Infosys on Friday") and its date, if known.
+if (!userCols.includes('moment_text')) db.exec('ALTER TABLE users ADD COLUMN moment_text TEXT');
+if (!userCols.includes('moment_date')) db.exec('ALTER TABLE users ADD COLUMN moment_date TEXT');
+
 const messageCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
 if (!messageCols.includes('meta')) db.exec('ALTER TABLE messages ADD COLUMN meta TEXT'); // JSON: voice note, buttons…
 
@@ -127,7 +171,7 @@ export const users = {
   // Wipes everything stored for one user (used by "Reset demo").
   deleteAll: db.transaction((id) => {
     db.prepare('DELETE FROM recaps WHERE call_id IN (SELECT id FROM calls WHERE user_id = ?)').run(id);
-    for (const table of ['messages', 'memory_facts', 'calls', 'words']) {
+    for (const table of ['messages', 'memory_facts', 'learner_phrases', 'learner_patterns', 'memory_forgotten', 'calls', 'words']) {
       db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
     }
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
