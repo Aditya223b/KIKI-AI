@@ -39,12 +39,35 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
         assert.match(result,/adults/);
         assert.match(journeyReply(other,'call me',true),/adults/);
       } else {
-        assert.match(result,/voice note/);
+        assert.match(result,/वॉइस नोट/);
         assert.match(journeyReply(other,'मुझे नौकरी के लिए अंग्रेज़ी चाहिए',true),/किस दिन/);
         assert.match(journeyReply(other,'कोई तारीख तय नहीं',true),/पाँच मिनट/);
         assert.equal(users.get(other).deadline_date,null);
       }
     }
+    const {joinJourney}=await import('../services/whatsappJourney.js');
+    const nowForNotes=Date.parse('2026-12-13T09:00:00+05:30');
+    const note=(learner,text)=>journeyReply(learner,text,true,nowForNotes);
+    for(const learner of ['one-note','deadline-first','no-deadline','ambiguous-age']) {
+      users.create(learner);
+      joinJourney(learner);
+    }
+    const handoff=note('one-note','Yes, I am 24. I am not confident in English and I have an interview on Friday.');
+    assert.match(handoff,/five-minute browser call/);
+    assert.doesNotMatch(handoff,/https?:/);
+    assert.equal(users.get('one-note').deadline_date,'2026-12-18');
+    assert.equal(users.get('one-note').goal_category,'job');
+    note('deadline-first','yes');
+    assert.match(note('deadline-first','Friday'),/why would you/);
+    assert.ok(!users.get('deadline-first').goal_text);
+    assert.match(note('deadline-first','I freeze in interviews'),/five-minute browser call/);
+    assert.equal(users.get('deadline-first').deadline_date,'2026-12-18');
+    note('no-deadline','yes');
+    assert.match(note('no-deadline','I am not fluent and I feel nervous'),/take it slowly/);
+    assert.match(note('no-deadline','no deadline'),/five-minute browser call/);
+    assert.equal(users.get('no-deadline').deadline_date,null);
+    assert.match(note('ambiguous-age','I am not confident in English'),/18 or older/);
+    assert.ok(!users.get('ambiguous-age').adult_at);
     assert.match(await reply('call now'),/18/);
     assert.match(await reply('I am 24'),/voice note/);
     assert.match(await reply('I have a job interview on Friday'),/five-minute browser call/);

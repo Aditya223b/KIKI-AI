@@ -12,6 +12,24 @@ db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
   CREATE TABLE IF NOT EXISTS wa_links (digest TEXT PRIMARY KEY, learner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);`);
 export const intro = 'Hi, I’m Kiki, your AI English speaking partner. Are you 18 or older? Send me a short voice note to say yes or no.';
 const goalPrompt = 'Tell me in a voice note: why would you like to feel more confident speaking English? You can speak English, Hindi, or whichever language feels easiest.';
+const goalQuestions = {
+  English: goalPrompt,
+  Hindi: 'एक छोटा वॉइस नोट भेजिए। आप किस मौके पर अंग्रेज़ी बोलने में ज़्यादा आत्मविश्वास चाहते हैं?',
+  Tamil: 'எந்தச் சூழலில் ஆங்கிலம் பேசத் தன்னம்பிக்கை வேண்டும்? ஒரு குரல் செய்தியில் சொல்லுங்கள்.',
+  Telugu: 'ఎలాంటి సందర్భంలో ఇంగ్లీష్ మరింత ధైర్యంగా మాట్లాడాలనుకుంటున్నారు? వాయిస్ నోట్ పంపండి.',
+};
+const deadlineQuestions = {
+  English: 'Is there a date you’re getting ready for? You can say Friday, in two weeks, or no deadline.',
+  Hindi: 'किस दिन तक आप तैयार होना चाहेंगे? कोई तारीख तय नहीं है तो वह भी ठीक है।',
+  Tamil: 'எந்தத் தேதிக்குள் தயாராக விரும்புகிறீர்கள்? தேதி எதுவும் இல்லை என்றாலும் பரவாயில்லை.',
+  Telugu: 'మీరు ఎప్పటిలోగా సిద్ధంగా ఉండాలనుకుంటున్నారు? గడువు లేకపోయినా పరవాలేదు.',
+};
+function replyLanguage(text, fallback='English') {
+  if (/[\u0900-\u097f]|\b(?:mujhe|mera|meri|naukri|haan)\b/i.test(text)) return 'Hindi';
+  if (/[\u0b80-\u0bff]/.test(text)) return 'Tamil';
+  if (/[\u0c00-\u0c7f]/.test(text)) return 'Telugu';
+  return fallback;
+}
 const offer = 'Shall we practise that together on a friendly five-minute browser call? Say “call me now”, or tell me a time.';
 const origin = () => process.env.KIKI_PUBLIC_ORIGIN || 'http://localhost:3000';
 const hour = 3600000;
@@ -41,7 +59,7 @@ export function redeem(key) {
   return db.prepare('DELETE FROM wa_links WHERE digest=? AND expires>? RETURNING learner').get(hash(key),Date.now())?.learner;
 }
 function targetDate(text, now) {
-  if (/कोई तारीख तय नहीं|कोई समय सीमा नहीं|कोई डेडलाइन नहीं|no (?:fixed |specific )?(?:deadline|date)|no rush|कोई तारीख नहीं|koi (?:date|deadline) nahi/i.test(text)) return {deadline_date:null,plan_length_days:7};
+  if (/தேதி இல்லை|கெடு இல்லை|గడువు లేదు|తేదీ లేదు|कोई तारीख तय नहीं|कोई समय सीमा नहीं|कोई डेडलाइन नहीं|no (?:fixed |specific )?(?:deadline|date)|no rush|कोई तारीख नहीं|koi (?:date|deadline) nahi/i.test(text)) return {deadline_date:null,plan_length_days:7};
   const base=indiaDate(now);
   const parsed=deadline(text,base);
   if(parsed) return parsed;
@@ -59,6 +77,8 @@ function startPractice(id, when) {
   update(id,'ready');
   const lang=users.get(id).comfort_language;
   if(lang==='Hindi') return 'क्या हम पाँच मिनट इसकी प्रैक्टिस करें? अभी शुरू करने के लिए “कॉल करो” कहिए, या अपना समय बताइए।';
+  if (lang==='Tamil') return 'ஐந்து நிமிடம் சேர்ந்து பேசிப் பயிற்சி செய்யலாமா?';
+  if (lang==='Telugu') return 'ఐదు నిమిషాలు కలిసి మాట్లాడి సాధన చేద్దామా?';
   return offer;
 }
 function nextTime(time, now, tomorrow=false) {
@@ -77,28 +97,47 @@ function respond(j,text,now) {
   }
   if(j.stage==='underage') return 'Kiki practice is available to adults aged 18 and over.';
   if(j.stage==='age') {
-    const statedAge=text.match(/(?:i(?:’m|'m| am)|aged?)\s+(\d{1,2})\b|\b(\d{1,2}) years? old/i);
-    const age=statedAge?Number(statedAge[1]||statedAge[2]):null;
-    if ((age!==null && age<18) || /\b(?:no|under|minor|not)\b|नहीं/i.test(text)) {
+    // Read the age declaration separately from the learner's reason for practising.
+    const declaration=text.normalize('NFKC').replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
+    const ageMatch=declaration.match(/(?:i(?:’m|'m| am)|aged?)\s+(\d{1,2})\b|\b(\d{1,2})\s*(?:years? old|साल)|^(\d{1,2})[.!]?$/i);
+    const age=ageMatch?Number(ageMatch.slice(1).find(Boolean)):null;
+    if ((age!==null && age<18) || /^(?:no|nope|nahi|nahin)\b|^(?:नहीं|இல்லை|కాదు)|\b(?:under ?18|a minor|not (?:yet )?(?:18|an adult))\b/i.test(declaration)) {
       update(id,'underage'); return 'Kiki practice is available to adults aged 18 and over.';
     }
-    if(!(age>=18) && !/^(yes|yeah|yep|haan|हाँ|हां)\b/i.test(text) && !/^(हाँ|हां)|(?:i am|i’m|i'm) (?:an adult|18 or older)|^18\+$/i.test(text)) return intro;
+    const yes=/^(?:yes|yeah|yep|haan)\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i'm) an adult\b|^18\+$/i;
+    if (!(age>=18) && !yes.test(declaration)) return intro;
     db.prepare('UPDATE users SET adult_at=? WHERE id=?').run(new Date(now).toISOString(),id);
-    update(id,'goal');return goalPrompt;
+    update(id,'goal');
+    // A voice note can answer several questions in one breath.
+    const clauses=text.split(/(?:[,;.!?।]+|\s+and\s+(?=I\b))\s*/i);
+    const goal=clauses.slice(1).filter(part=>part.trim() && !/^(?:i(?: am|’m|'m) )?(?:an adult|\d{1,2}(?: years? old)?|not a minor)$/i.test(part.trim())).join(' ').trim();
+    if (goal && /english|speak|confiden|interview|exam|job|work|study|visa|नौकरी|इंटरव्यू|अंग्रेज़ी|வேலை|ఉద్యోగ/i.test(goal)) {
+      messages.add({userId:id,role:'user',text,meta:{voice:j.voice,typed:!j.voice,channel:'whatsapp'}});
+      return respond({...j,stage:'goal'},goal,now);
+    }
+    return goalQuestions[replyLanguage(text)];
   }
-  if(j.stage==='goal') {
-    if(text.length<4 || /^(hi|hello|thanks|can you hear me|am i audible|hi,? i.?m audible|yes|okay)[?!. ]*$/i.test(text)) return 'I can hear you. '+goalPrompt;
-    const lang=/[\u0900-\u097f]|\b(?:mujhe|mera|meri|naukri)\b/i.test(text)?'Hindi':/[\u0b80-\u0bff]/.test(text)?'Tamil':/[\u0c00-\u0c7f]/.test(text)?'Telugu':'English';
-    db.prepare('UPDATE users SET goal=?,goal_text=?,goal_category=?,comfort_language=?,mother_tongue=? WHERE id=?').run(text,text,keywordGoal(text),lang,lang,id);
+  if(j.stage==='goal' || j.stage==='goal_after_date') {
+    const lang=replyLanguage(text);
+    if(text.length<3 || /^(hi|hello|thanks|can you hear me|am i audible|hi,? i.?m audible|yes|okay|नमस्ते|வணக்கம்|నమస్కారం)[?!. ]*$/i.test(text)) return goalQuestions[lang];
     const date=targetDate(text,now);
-    if(date) return startPractice(id,date);
+    const dateOnly=/^(?:(?:by|on|in) )?(?:this |next )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|\d{4}-\d{2}-\d{2}|(?:\d+|one|two|three) (?:days?|weeks?|months?)|no (?:fixed )?(?:deadline|date)|शुक्रवार|कल|कोई तारीख तय नहीं)[.!?। ]*$/i;
+    if(date && dateOnly.test(text)) {
+      db.prepare('UPDATE users SET deadline_date=?,plan_length_days=? WHERE id=?').run(date.deadline_date,date.plan_length_days,id);
+      update(id,'goal_after_date');
+      return goalQuestions[lang];
+    }
+    db.prepare('UPDATE users SET goal=?,goal_text=?,goal_category=?,comfort_language=?,mother_tongue=? WHERE id=?').run(text,text,keywordGoal(text),lang,lang,id);
+    const prior=users.get(id);
+    if(date || j.stage==='goal_after_date') return startPractice(id,date || prior);
     update(id,'deadline');
-    if(lang==='Hindi') return 'किस दिन तक आप तैयार होना चाहेंगे? कोई तारीख तय नहीं है तो वह भी ठीक है।';
-    return 'Is there a date you’re getting ready for? You can say Friday, in two weeks, or no deadline.';
+    const acknowledgement = lang==='English' && /nervous|underconfident|freeze|not (?:very )?(?:fluent|confident)/i.test(text)
+      ? 'We can take it slowly. ' : '';
+    return acknowledgement + deadlineQuestions[lang];
   }
   if(j.stage==='deadline') {
     const date=targetDate(text,now);
-    return date?startPractice(id,date):'What day should we aim for? Say a weekday, in how many days, or “no deadline”.';
+    return date?startPractice(id,date):deadlineQuestions[users.get(id).comfort_language] || deadlineQuestions.English;
   }
   if (/not now|^later\b|^thanks|अभी नहीं/i.test(text)) {
     db.prepare('UPDATE wa_journey SET next_at=?,is_requested=0 WHERE learner=?').run(j.daily_time?nextTime(j.daily_time,now,true):null,id);
@@ -119,8 +158,8 @@ export const journeyReply=db.transaction((id,raw,voice,now=Date.now())=>{
   const j=db.prepare('SELECT * FROM wa_journey WHERE learner=?').get(id);
   if(!j) return null;
   const text=String(raw||'').trim().slice(0,2000);
-  const reply=respond(j,text,now);
-  if(j.stage==='goal'||j.stage==='deadline') messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
+  const reply=respond({...j,voice},text,now);
+  if(['goal','goal_after_date','deadline'].includes(j.stage)) messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
   return reply;
 });
 export function queueDue(now) {
