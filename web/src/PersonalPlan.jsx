@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { signInFromLink } from './waLink.js';
 import './plan.css';
+import MemoryMap from './MemoryMap.jsx';
 
 const categories = {
   job: 'Work & interviews',
@@ -188,6 +189,7 @@ export default function PersonalPlan({ token }) {
               ))}
             </ol>
           </section>
+          {data.canPractise && <MemoryMap />}
           <section>
             <h2>Words & phrases I can say</h2>
             {data.words.length ? (
