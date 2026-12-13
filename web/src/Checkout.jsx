@@ -86,8 +86,11 @@ export default function Checkout({ token }) {
     const menu = await api(base);
     setMenu(menu);
     const pending = saved();
+    // The dashboard's Buy buttons open /u/:token/pay?option=<pack>.
+    const asked = new URLSearchParams(location.search).get('option');
     setOption(
       pending?.option ||
+        (menu.offers.some((x) => x.id === asked) ? asked : null) ||
         menu.offers.find((x) => x.recommended)?.id ||
         menu.offers[0].id,
     );
