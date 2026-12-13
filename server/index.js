@@ -2,6 +2,7 @@ import { paymentEvents } from './routes/checkout.js';
 import mentor from './routes/mentor.js';
 import whatsapp from './routes/whatsapp.js';
 import './services/whatsappNotify.js';
+import { processBacklog } from './services/learnerMemory.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -22,6 +23,8 @@ import { enrollment, workerJobs } from './routes/enrollment.js';
 
 import { startContextIndex } from './services/context.js';
 startContextIndex();
+// File any English-coaching call from the last day that ended before its memory job ran.
+processBacklog().catch((e) => console.error('[memory] backlog failed', e));
 const app = express();
 app.disable('x-powered-by');
 app.post('/mentor-api/payment-events',paymentEvents);
