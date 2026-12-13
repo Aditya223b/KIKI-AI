@@ -36,7 +36,7 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
       const response=await post(pub.url+'/signup/start',{phone,consent:true});
       assert.equal(response.status,202);
       const {challenge}=await response.json();
-      const {job}=await (await worker('claim')).json();
+      const {job}=await (await worker('claim',{sender:'15550109876'})).json();
       assert.equal(job.type,'code');
       assert.equal(job.phone,phone);
       assert.equal(job.challenge,challenge);
@@ -45,6 +45,7 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
       assert.equal((await post(pub.url+'/signup/verify',{challenge,code:'000000'})).status,401);
       const login=await post(pub.url+'/signup/verify',{challenge,code:job.payload});
       assert.equal(login.status,200);
+      assert.equal((await login.json()).chatUrl,'https://wa.me/15550109876');
       assert.equal((await post(pub.url+'/signup/verify',{challenge,code:job.payload})).status,401);
       return login.headers.get('set-cookie').split(';')[0];
     }
@@ -59,6 +60,12 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
     }
     assert.equal(sent,1);
     await login();
+    const repeat=(await (await worker('claim')).json()).job;
+    assert.equal(repeat.type,'voice');
+    assert.match(repeat.payload,/Kiki/i);
+    const page=await (await fetch(pub.url+'/signup/session',{headers:{cookie}})).json();
+    assert.equal(page.chatUrl,'https://wa.me/15550109876');
+    await worker('delivered',{...repeat,learner});
     assert.equal((await (await worker('claim')).json()).job,null);
     const profile=await (await post(pub.url+'/api/user',{id:'another_learner'},{cookie})).json();
     assert.equal(profile.user.id,learner);

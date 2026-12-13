@@ -13,3 +13,5 @@
 .join-action{display:block;width:100%;margin-top:1.4rem;text-align:center;text-decoration:none;padding:.95rem;background:#195b43;color:white;border-radius:10px;font-weight:650}.join-action:disabled{opacity:.65}
 .join-link{display:block;margin:1rem auto 0;text-decoration:underline;font-size:.9rem}.join-card .join-error{color:#952d28;margin-bottom:0}
 @media(max-width:760px){.join-grid{grid-template-columns:1fr;margin:2.6rem 0;gap:1.3rem}.join-wave{display:none}.join-lead{margin-bottom:.5rem}}
+
+.join-chat{display:inline-block;background:#195b43;color:white;text-decoration:none;border-radius:8px;padding:.65rem 1rem;font-weight:600}.join-chat:focus-visible{outline:3px solid #195b43;outline-offset:3px}
