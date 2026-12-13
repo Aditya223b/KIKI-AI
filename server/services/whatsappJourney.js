@@ -2,8 +2,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { db, users, messages } from '../db.js';
 import { deadline, keywordGoal } from './goalInputs.js';
 import { parseCallTime } from './firstRun.js';
-import { checkGuardrails, LINES } from './guardrails.js';
-import { allowance } from './minutesBank.js';
+import { checkGuardrails, LINES, blockedLine } from './guardrails.js';
+import { logSafety } from './safety.js';
+import { bankLimits } from './minutesBank.js';
+import { allowance, minutesLeft } from './minutesBank.js';
 import { link } from './callLink.js';
 import { readCommand, say, logOutbound, queueNote, planUnprompted, inQuietHours as quiet, indiaDate as dayOf } from './messaging.js';
 import { rules } from './policy.js';
@@ -27,7 +29,13 @@ export const QUIET_START = rules.quietStart, QUIET_END = rules.quietEnd;
 }
 // True when clock (HH:MM) falls in the quiet window (services/messaging.js).
 export const inQuietHours = quiet;
-export const intro = 'Hi, I’m Kiki, your AI English speaking partner. Are you 18 or older? Send me a short voice note to say yes or no.';
+const AGE = rules.minimumAge;
+export const intro = 'Hi, I’m Kiki, your AI English speaking partner. Are you '+AGE+' or older? Send me a short voice note to say yes or no.';
+// A kind "no": Kiki is for adults, and the journey stops here.
+const adultsOnly = 'Thank you for telling me. Kiki is only for adults aged '+AGE+' and over, so we can’t practise together. Take care 🌼';
+const firstCallMinutes = () => bankLimits().trialMinutes;
+const minuteWords = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
+const minuteWordsHi = ['शून्य','एक','दो','तीन','चार','पाँच','छह','सात','आठ','नौ','दस'];
 const goalPrompt = 'Tell me in a voice note: why would you like to feel more confident speaking English? You can speak English, Hindi, or whichever language feels easiest.';
 const goalQuestions = {
   English: goalPrompt,
@@ -47,7 +55,7 @@ function replyLanguage(text, fallback='English') {
   if (/[\u0c00-\u0c7f]/.test(text)) return 'Telugu';
   return fallback;
 }
-const offer = 'Shall we practise that together on a friendly five-minute browser call? Say “call me now”, or tell me a time.';
+const offer = () => 'Shall we practise that together on a friendly '+(minuteWords[firstCallMinutes()]||firstCallMinutes())+'-minute browser call? Say “call me now”, or tell me a time.';
 const origin = () => process.env.KIKI_PUBLIC_ORIGIN || 'http://localhost:3000';
 const hour = 3600000;
 const day = 24 * hour;
@@ -87,16 +95,17 @@ function startPractice(id, when) {
     WHERE id=?`).run(when.deadline_date,when.plan_length_days,id);
   update(id,'ready');
   const lang=users.get(id).comfort_language;
-  if(lang==='Hindi') return 'क्या हम पाँच मिनट इसकी प्रैक्टिस करें? अभी शुरू करने के लिए “कॉल करो” कहिए, या अपना समय बताइए।';
-  if (lang==='Tamil') return 'ஐந்து நிமிடம் சேர்ந்து பேசிப் பயிற்சி செய்யலாமா?';
-  if (lang==='Telugu') return 'ఐదు నిమిషాలు కలిసి మాట్లాడి సాధన చేద్దామా?';
-  return offer;
+  if(lang==='Hindi') return 'क्या हम '+(minuteWordsHi[firstCallMinutes()]||firstCallMinutes())+' मिनट इसकी प्रैक्टिस करें? अभी शुरू करने के लिए “कॉल करो” कहिए, या अपना समय बताइए।';
+  if (lang==='Tamil') return firstCallMinutes()+' நிமிடம் சேர்ந்து பேசிப் பயிற்சி செய்யலாமா?';
+  if (lang==='Telugu') return firstCallMinutes()+' నిమిషాలు కలిసి మాట్లాడి సాధన చేద్దామా?';
+  return offer();
 }
 function respond(j,text,now) {
   const id=j.learner;
   const risk=checkGuardrails(text);
-  if(risk.type==='crisis') return LINES.crisis;
-  if(risk.type==='blocked') return LINES.blockedLast;
+  if(risk.type==='crisis') { logSafety({userId:id,channel:'whatsapp',kind:'crisis'}); return LINES.crisis; }
+  // Off-topic (romance, medical, legal, money, politics…): one kind line, then back to practice.
+  if(risk.type==='blocked') return blockedLine(risk.topic,users.get(id)?.comfort_language||'English',1);
   const command=readCommand(text,now);
   const user=users.get(id);
   if (command?.type==='stop') {
@@ -108,17 +117,18 @@ function respond(j,text,now) {
   // Any other message from the learner ends a pause.
   if (j.paused) db.prepare('UPDATE wa_journey SET paused=0 WHERE learner=?').run(id);
   if (command?.type==='human') return say(user,'human');
-  if(j.stage==='underage') return 'Kiki practice is available to adults aged 18 and over.';
+  if(j.stage==='underage') return adultsOnly;
   if(j.stage==='age') {
     // Read the age declaration separately from the learner's reason for practising.
     const declaration=text.normalize('NFKC').replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
     const ageMatch=declaration.match(/(?:i(?:’m|'m| am)|aged?)\s+(\d{1,2})\b|\b(\d{1,2})\s*(?:years? old|साल)|^(\d{1,2})[.!]?$/i);
     const age=ageMatch?Number(ageMatch.slice(1).find(Boolean)):null;
-    if ((age!==null && age<18) || /^(?:no|nope|nahi|nahin)\b|^(?:नहीं|இல்லை|కాదు)|\b(?:under ?18|a minor|not (?:yet )?(?:18|an adult))\b/i.test(declaration)) {
-      update(id,'underage'); return 'Kiki practice is available to adults aged 18 and over.';
+    if ((age!==null && age<AGE) || /^(?:no|nope|nahi|nahin)\b|^(?:नहीं|இல்லை|కాదు)|\b(?:a minor|not (?:yet )?an adult)\b/i.test(declaration) ||
+        new RegExp('\\b(?:under ?'+AGE+'|not (?:yet )?'+AGE+')\\b','i').test(declaration)) {
+      update(id,'underage'); return adultsOnly;
     }
-    const yes=/^(?:yes|yeah|yep|haan)\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i'm) an adult\b|^18\+$/i;
-    if (!(age>=18) && !yes.test(declaration)) return intro;
+    const yes=new RegExp('^(?:yes|yeah|yep|haan)\\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i\'m) an adult\\b|^'+AGE+'\\+$','i');
+    if (!(age>=AGE) && !yes.test(declaration)) return intro;
     db.prepare('UPDATE users SET adult_at=? WHERE id=?').run(new Date(now).toISOString(),id);
     update(id,'goal');
     // A voice note can answer several questions in one breath.
@@ -176,7 +186,7 @@ export const journeyReply=db.transaction((id,raw,voice,now=Date.now())=>{
   const text=String(raw||'').trim().slice(0,2000);
   const reply=respond({...j,voice},text,now);
   logOutbound(id,'reply','learner_message',{now});
-  if(['goal','goal_after_date','deadline'].includes(j.stage)) messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
+  if(['goal','goal_after_date','deadline'].includes(j.stage) && checkGuardrails(text).type!=='crisis') messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
   return reply;
 });
 // Times the learner asked for go out at that time, even in quiet hours, and don't count toward
@@ -200,7 +210,7 @@ export function queuePracticeRecap(user, call, recap, seconds) {
   if(!j || messages.listCall(call.id,1000).some(m=>m.meta?.special==='crisis')) return;
   db.prepare('INSERT OR IGNORE INTO plans(user_id,page_token,created_at) VALUES(?,?,?)').run(user.id,randomBytes(24).toString('hex'),call.started_at);
   const bank=allowance(user);
-  const left=bank.mode==='paid'?bank.balanceSeconds:bank.trialCallsLeft*bank.trialSeconds;
+  const left=minutesLeft(user).minutes; // the same number as the call page and /me
   const lines=['Practice complete · '+Math.floor(seconds/60)+'m '+seconds%60+'s.'];
   if(recap?.phrases?.[0]) lines.push('You practised: “'+recap.phrases[0]+'”.');
   if(recap?.newWords?.[0]) lines.push('New phrase: '+recap.newWords[0]+'.');
@@ -209,7 +219,7 @@ export function queuePracticeRecap(user, call, recap, seconds) {
     // This is the one trial-ended message: it links straight to the plan card.
     lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+link('me','#plans'));
     db.prepare('UPDATE wa_journey SET trial_notice=1 WHERE learner=?').run(user.id);
-  } else lines.push(Math.floor(left/60)+' practice minutes left.','Your dashboard (scores, plan, minutes): '+link('me'));
+  } else lines.push(left+' practice minutes left.','Your dashboard (scores, plan, minutes): '+link('me'));
   lines.push('Want a daily invitation? Reply with a time, like “daily at 8 PM”.');
   // A recap answers the learner's own call: logged, never counted as unprompted.
   queueNote(user.id,lines.join('\n'),'recap',{reason:'after_call'});

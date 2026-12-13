@@ -4,7 +4,7 @@
 import { db, users } from '../db.js';
 import { onCallFinished } from './finishCall.js';
 import { latestProgress } from './mentorPlan.js';
-import { allowance } from './minutesBank.js';
+import { allowance, minutesLeft } from './minutesBank.js';
 import { link } from './callLink.js';
 import { logOutbound } from './messaging.js';
 
@@ -26,7 +26,7 @@ export function followUp(user) {
   else lines.push('No spoken phrase was recorded this time. Speak your lines aloud next time to earn them.');
   if (card.newPhrase) lines.push('New phrase: “' + card.newPhrase + '”');
   if (card.dial) lines.push('English dial: ' + card.dial.before + '% → ' + card.dial.after + '%');
-  lines.push(bank.mode === 'trial' ? 'Free trial: ' + bank.trialCallsLeft + ' call(s) left' : 'Minutes left: ' + minutes(bank.balanceSeconds));
+  lines.push((bank.mode === 'trial' ? 'Free trial: ' + bank.trialCallsLeft + ' call(s) left · ' : '') + minutesLeft(user).minutes + ' practice minutes left');
   const replies = [{ text: lines.join('\n') }, { text: '📊 Your dashboard (scores, plan, minutes): ' + link('me') }];
   const exhausted = bank.reason && bank.reason !== 'daily_cap';
   replies.push({ text: exhausted ? 'You’ve used your practice minutes. Here’s how to keep practising: ' + link('me', '#plans') : '💳 Plans and minutes: ' + link('pay', card.planUrl) });

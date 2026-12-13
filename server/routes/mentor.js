@@ -27,6 +27,9 @@ import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount
 import { link, linkLifetime } from '../services/callLink.js';
 import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
+import { touchCall } from '../services/mentorCall.js';
+import { logSafety } from '../services/safety.js';
+import { minutesLeft } from '../services/minutesBank.js';
 import { rules } from '../services/policy.js';
 import { setSessionCookie, clearSessionCookies } from '../services/cookies.js';
 
@@ -47,7 +50,8 @@ const current=currentLearner;
 function snapshot(user) {
   if (!user) return {step:0};
   const progress = latestProgress(user);
-  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress, allowance:user.mentor_step===6?allowance(user):null};
+  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress, allowance:user.mentor_step===6?allowance(user):null,
+    minutesLeft:user.mentor_step===6?minutesLeft(user).minutes:null};
 }
 router.get('/plans/:token',async(req,res,next)=>{
   try {
@@ -112,7 +116,7 @@ async function goalCategory(text,choice) {
 export async function answerStep(u,b){
   const step=u.mentor_step,text=String(b.text||'').trim().slice(0,1500);
   if(b.step!==step || step>5) return [409,snapshot(u)];
-  if(checkGuardrails(text).type==='crisis') return [422,{error:LINES.crisis,crisis:true}];
+  if(checkGuardrails(text).type==='crisis') { logSafety({userId:u.id,channel:'onboarding',kind:'crisis'}); return [422,{error:LINES.crisis,crisis:true}]; }
   let fields={};
   if(step===1){
     const language=Object.keys(langs).find(k=>langs[k].test(text));
@@ -243,6 +247,7 @@ router.post(['/call/:id/transcribe','/stt'],express.raw({type:['audio/*','video/
   const live=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id
     WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL AND unixepoch(c.started_at)+m.seconds>?`).get(callId,req.mentor.id,Date.now()/1000);
   if(!live) return res.sendStatus(409);
+  touchCall(callId);
   if(!Buffer.isBuffer(req.body)||!req.body.length) return res.sendStatus(415);
   const key=process.env.SARVAM_API_KEY?.trim();
   if(!key || transcribing.has(callId)) return res.sendStatus(503);
@@ -269,6 +274,15 @@ router.use((req,res,next)=>{
 // without dictation, some Android browsers): the call screen records each turn and sends it
 // here. Only during the learner's own open call, and only when Sarvam is configured.
 router.get('/stt',(req,res)=>res.sendStatus(config.sarvam.enabled?204:503));
+// Heartbeat from an open call screen. A call with no turn and no heartbeat for
+// callIdleCloseSeconds is closed by the server (services/callWatch.js).
+router.post('/call/:id/alive',(req,res)=>{
+  const open=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL`)
+    .get(Number(req.params.id),req.mentor.id);
+  if(!open) return res.sendStatus(409);
+  touchCall(Number(req.params.id));
+  res.sendStatus(204);
+});
 router.use('/call',call);
 router.use('/turn',(req,res,next)=>req.body.mode==='call'?next():res.sendStatus(400),turn);router.use('/tts',tts);router.use('/status',status);
 export default router;

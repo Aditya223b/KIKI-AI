@@ -125,8 +125,9 @@ export function allowance(user, now = Date.now()) {
   if (expiry !== null && expiry - now < 1000) reason = plan ? 'plan_expired' : 'trial_expired';
   else if (plan ? balance === 0 : trialLeft === 0) reason = plan ? 'balance_empty' : 'trial_used';
   else if (!dailyLeft) reason = 'daily_cap';
+  // A call may run for whatever is left today: the daily cap minus today's use, plus top-ups.
   const maxSeconds = Math.min(
-    plan ? (user.preferred_minutes || 5) * 60 : trialSeconds,
+    plan ? Infinity : trialSeconds,
     plan ? balance : trialSeconds,
     dailyLeft,
     Math.floor((Math.min(expiry ?? Infinity, today.end) - now) / 1000),
@@ -183,8 +184,8 @@ export function reserve(userId, callId, seconds, now) {
     dayBounds(now).date,
   );
 }
-export function settle(call) {
-  const elapsed = Math.max(0, Math.floor((Date.parse(call.ended_at) - Date.parse(call.started_at)) / 1000));
+export function settle(call, { free = false } = {}) {
+  const elapsed = free ? 0 : Math.max(0, Math.floor((Date.parse(call.ended_at) - Date.parse(call.started_at)) / 1000));
   db.prepare('UPDATE call_minutes SET seconds_used=min(seconds_limit,?) WHERE call_id=? AND seconds_used IS NULL').run(elapsed, call.id);
 }
 
@@ -225,3 +226,13 @@ export const grantMinutes = db.transaction((userId, minutes, endsAt, reference, 
     };
   db.prepare('INSERT INTO minute_credits(reference,plan_id,seconds,kind) VALUES(?,?,?,?)').run(reference, plan.id, minutes * 60, kind);
 });
+
+// "Minutes left", the one number the WhatsApp recap, the call page and /me all show:
+// the trial's remaining calls × minutes per call, or the plan's plan + top-up balance.
+export const leftSeconds = (bank) => (bank.mode === 'trial' ? bank.trialCallsLeft * bank.trialSeconds : bank.balanceSeconds);
+export const wholeMinutes = (seconds) => Math.floor(seconds / 60);
+export function minutesLeft(user, now = Date.now()) {
+  const bank = allowance(user, now);
+  const seconds = leftSeconds(bank);
+  return { seconds, minutes: wholeMinutes(seconds), mode: bank.mode, reason: bank.reason };
+}

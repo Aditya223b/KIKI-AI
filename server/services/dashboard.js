@@ -2,7 +2,7 @@
 // built independently. A section that throws or times out comes back as { ok:false } and the
 // others are unaffected. Fields with no source are null; nothing is made up.
 import { db } from '../db.js';
-import { allowance, topupWindow } from './minutesBank.js';
+import { allowance, topupWindow, leftSeconds, wholeMinutes } from './minutesBank.js';
 import { latestProgress, readPlan } from './mentorPlan.js';
 import { memoryView } from './learnerMemory.js';
 import { journeySettings } from './whatsappJourney.js';
@@ -12,7 +12,7 @@ import { SCORE_KEYS } from './callScores.js';
 const dayMs = 86400000;
 const indiaDate = (t) => new Date(t + 19800000).toISOString().slice(0, 10);
 const daysUntil = (date, now) => (date ? Math.round((Date.parse(date) - Date.parse(indiaDate(now))) / dayMs) : null);
-const mins = (seconds) => Math.floor((seconds || 0) / 60);
+const mins = (seconds) => wholeMinutes(seconds || 0);
 
 // Swappable in tests, so a failing dependency can be simulated.
 export const sources = { allowance, latestProgress, readPlan, memoryView, journeySettings, quotePlans };
@@ -51,7 +51,7 @@ function minutes(user, now) {
     .get(user.id);
   const trial = bank.mode === 'trial';
   return {
-    left: mins(trial ? bank.trialCallsLeft * bank.trialSeconds : bank.balanceSeconds),
+    left: mins(leftSeconds(bank)), // the same number as the WhatsApp recap and the call page
     usedTotal: mins(used.seconds),
     rolledOver: bank.rolledOverSeconds == null ? null : mins(bank.rolledOverSeconds), // null: trial or legacy pack
     topupLeft: trial ? null : mins(bank.topupSeconds),

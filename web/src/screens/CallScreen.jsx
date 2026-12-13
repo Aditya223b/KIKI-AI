@@ -113,6 +113,8 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
   const mentor = user.mentor_step === 6;
   const [typedReply,setTypedReply] = useState('');
   const typedTurn = useRef(null);
+  const typedInput = useRef(null);
+  const warnedRef = useRef(false);
   const [phase, setPhase] = useState('connecting'); // connecting | kiki | listening | thinking | muted | ending | error
   const [captions, setCaptions] = useState([]);
   const [captionsOn, setCaptionsOn] = useState(true);
@@ -400,6 +402,8 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           return;
         }
         if (res.action === 'switch_to_voice_note') return endRef.current('noise');
+        // Two unclear turns in a row: Kiki offers typing; put the cursor in the box.
+        if (res.action === 'offer_typing') typedInput.current?.focus();
         if (res.action === 'end_call') return endRef.current('script');
       }
     };
@@ -427,6 +431,12 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
       if (!c) return;
       const sec = Math.floor((Date.now() - c.startedAtMs) / 1000);
       setElapsed(sec);
+      // One minute left: Kiki says so once. The server ends the call at zero either way.
+      if (mentor && c.warning && sec >= c.warning.atSeconds && sec < c.maxCallSeconds && !warnedRef.current) {
+        warnedRef.current = true;
+        addCaption({ id: 'warning', role: 'kiki', text: c.warning.text });
+        kikiSays({ id: 'warning', text: c.warning.text });
+      }
       if (sec >= c.maxCallSeconds && !timeUpRef.current) {
         timeUpRef.current = true;
         unmuteRef.current?.();
@@ -442,6 +452,17 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         listenerRef.current?.abort(); // if listening, wrap up now; if Kiki is talking, after her line
       }
     }, 500);
+    return () => clearInterval(t);
+  }, []);
+
+  // While this screen is open, tell the server the call is alive. If the browser goes away, the
+  // server closes the call shortly after the last heartbeat and charges only the time used.
+  useEffect(() => {
+    if (!mentor) return undefined;
+    const t = setInterval(() => {
+      const c = callRef.current;
+      if (c?.callId && !endingRef.current) fetch('/mentor-api/call/' + c.callId + '/alive', { method: 'POST' }).catch(() => {});
+    }, 10000);
     return () => clearInterval(t);
   }, []);
 
@@ -566,7 +587,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         e.preventDefault();
         if (typedReply.trim()) { typedTurn.current?.(typedReply.trim()); setTypedReply(''); }
       }}>
-        <input className="min-w-0 flex-1 rounded-lg px-3 py-2 text-black" aria-label="Type your reply" placeholder="Or type your reply" value={typedReply} maxLength={1500} onChange={e=>setTypedReply(e.target.value)} />
+        <input ref={typedInput} className="min-w-0 flex-1 rounded-lg px-3 py-2 text-black" aria-label="Type your reply" placeholder="Or type your reply" value={typedReply} maxLength={1500} onChange={e=>setTypedReply(e.target.value)} />
         <button disabled={!typedReply.trim()} className="px-3">Send</button>
       </form>}
       {/* Controls */}
