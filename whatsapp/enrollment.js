@@ -22,9 +22,14 @@ export function deliverSignups(sock, resolveLearner) {
         const [account] = await sock.onWhatsApp(job.phone.slice(1)+'@s.whatsapp.net') || [];
         if (!account?.exists) throw Error('Number unavailable');
         const learner = await resolveLearner(account.jid);
-        const content = job.type === 'code'
-          ? {text:`Your Kiki sign-in code is ${job.payload}. It expires in 10 minutes. Only enter it on the Kiki page you opened.`}
-          : {audio:await opus(await api('tts',{text:job.payload})),ptt:true,mimetype:'audio/ogg; codecs=opus'};
+        let content = {text:job.payload};
+        if (job.type === 'code') {
+          content = {text:`Your Kiki sign-in code is ${job.payload}. It expires in 10 minutes. Only enter it on the Kiki page you opened.`};
+        } else if (job.type === 'voice') {
+          try {
+            content = {audio:await opus(await api('tts',{text:job.payload})),ptt:true,mimetype:'audio/ogg; codecs=opus'};
+          } catch { console.warn('Welcome voice unavailable; sending the introduction as text.'); }
+        }
         // Preserve the provider message ID across retries after an uncertain acknowledgement.
         const messageId = createHash('sha256').update([learner,job.type,job.id,job.expires].join(':')).digest('hex').slice(0,32).toUpperCase();
         if (!active) return;

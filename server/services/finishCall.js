@@ -1,3 +1,4 @@
+import { queuePracticeRecap } from './whatsappJourney.js';
 import { db, calls, messages } from '../db.js';
 import { forgetCall } from './brain.js';
 import { buildRecap, postRecap } from './recap.js';
@@ -47,6 +48,7 @@ export const finishCall = db.transaction((user, call) => {
         });
   }
 
+  if (!alreadyEnded && user.mentor_step===6) queuePracticeRecap(user,ended,recap,durationSec);
   return { durationSec, recap, messages: log ? [log] : [] };
 });
 

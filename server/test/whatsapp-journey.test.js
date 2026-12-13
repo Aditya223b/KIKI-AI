@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kiki-journey-'));
+Object.assign(process.env,{DATA_DIR:dir,KIKI_WORKER_TOKEN:'worker-test',KIKI_PUBLIC_ORIGIN:'https://practice.example',
+  ANTHROPIC_API_KEY:'',ELEVENLABS_API_KEY:'',GEMINI_API_KEY:'',OPENAI_API_KEY:'',SARVAM_API_KEY:''});
+const {landingServer}=await import('../public.js');
+const {workerJobs}=await import('../routes/enrollment.js');
+const {db,users}=await import('../db.js');
+const {queueDue,journeyReply}=await import('../services/whatsappJourney.js');
+test('verified WhatsApp learner opens a private browser call, receives one recap and controls reminders',async()=>{
+  const app=express().use(express.json()).use('/internal/enrollment',workerJobs);
+  app.use(landingServer(app));
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const url='http://127.0.0.1:'+server.address().port;
+  const post=(route,body,headers={})=>fetch(url+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+  const worker=(route,body={})=>post('/internal/enrollment/'+route,body,{authorization:'Bearer worker-test'}).then(r=>r.json());
+  const id='mentor-one';
+  const reply=async text=>(await worker('reply',{id,text,voice:true})).line;
+  try {
+    const signup=await (await post('/signup/start',{phone:'+15550101234',consent:true,src:'NIT2026'})).json();
+    const {job}=await worker('claim');
+    await worker('delivered',{...job,learner:id});
+    assert.equal((await post('/signup/verify',{challenge:signup.challenge,code:job.payload})).status,200);
+    const welcome=(await worker('claim')).job;
+    assert.match(welcome.payload,/18/);
+    await worker('delivered',{...welcome,learner:id});
+    assert.equal(users.get(id).source_code,'NIT2026');
+    for (const [other,answer] of [['minor','I am 16'],['mixed','हाँ']]) {
+      users.create(other);
+      const {joinJourney}=await import('../services/whatsappJourney.js');
+      joinJourney(other);
+      const result=journeyReply(other,answer,true);
+      if(other==='minor') {
+        assert.match(result,/adults/);
+        assert.match(journeyReply(other,'call me',true),/adults/);
+      } else {
+        assert.match(result,/voice note/);
+        assert.match(journeyReply(other,'मुझे नौकरी के लिए अंग्रेज़ी चाहिए',true),/किस दिन/);
+        assert.match(journeyReply(other,'कोई तारीख तय नहीं',true),/पाँच मिनट/);
+        assert.equal(users.get(other).deadline_date,null);
+      }
+    }
+    assert.match(await reply('call now'),/18/);
+    assert.match(await reply('I am 24'),/voice note/);
+    assert.match(await reply('I have a job interview on Friday'),/five-minute browser call/);
+    assert.equal(users.get(id).goal_category,'job');
+    assert.ok(users.get(id).deadline_date);
+    assert.doesNotMatch(await reply('later'),/https/);
+    const link=await reply('call me now');
+    const key=link.split('#join=')[1];
+    assert.equal(key.length,64);
+    const join=await post('/signup/join',{key});
+    assert.equal(join.status,200);
+    assert.equal((await post('/signup/join',{key})).status,401);
+    const cookie=join.headers.get('set-cookie').split(';')[0];
+    const session=await (await fetch(url+'/mentor-api/session',{headers:{cookie}})).json();
+    assert.equal(session.user.id,id);
+    const call=await (await post('/mentor-api/call/start',{userId:'other'},{cookie})).json();
+    assert.ok(call.callId);
+    assert.equal(call.maxCallSeconds,300);
+    const stt=url+'/mentor-api/call/'+call.callId+'/transcribe';
+    const clip={method:'POST',headers:{'content-type':'audio/mp4'},body:Buffer.from('fixture')};
+    assert.equal((await fetch(stt,clip)).status,401);
+    assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,503);
+    assert.equal((await post('/mentor-api/turn',{callId:call.callId,mode:'call',text:'I work in a school',typed:true,requestId:'turn-one',exerciseVersion:0},{cookie})).status,200);
+    for(let i=0;i<2;i++) assert.equal((await post('/mentor-api/call/end',{callId:call.callId},{cookie})).status,200);
+    assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,409);
+    const recap=(await worker('claim')).job;
+    assert.equal(recap.type,'recap');
+    assert.match(recap.payload,/practice minutes left/);
+    const plan=recap.payload.match(/\/u\/([0-9a-f]+)/)[1];
+    const data=await (await fetch(url+'/mentor-api/plans/'+plan,{headers:{cookie}})).json();
+    assert.equal(data.calls,1);
+    assert.equal(data.goal,session.user.goal_text);
+    await worker('delivered',{...recap,learner:id});
+    assert.equal((await worker('claim')).job,null);
+    const now=Date.parse('2026-12-13T08:00:00+05:30');
+    assert.match(journeyReply(id,'daily at 8 PM',false,now),/20:00/);
+    const scheduled=Date.parse('2026-12-13T20:00:00+05:30');
+    queueDue(scheduled); queueDue(scheduled);
+    assert.equal(db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt'").get().n,1);
+    journeyReply(id,'stop',false,scheduled);
+    assert.equal(db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt'").get().n,0);
+    assert.match(journeyReply(id,'tomorrow at 6 AM',true,now),/06:00/);
+    queueDue(Date.parse('2026-12-14T06:00:00+05:30'));
+    assert.match(db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload,/#join=/);
+  } finally {await new Promise(r=>server.close(r));db.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

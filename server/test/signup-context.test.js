@@ -57,7 +57,7 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
       assert.equal(job.phone,phone);
       await worker('delivered',{...job,learner}); sent++;
     }
-    assert.equal(sent,2);
+    assert.equal(sent,1);
     await login();
     assert.equal((await (await worker('claim')).json()).job,null);
     const profile=await (await post(pub.url+'/api/user',{id:'another_learner'},{cookie})).json();

@@ -49,13 +49,23 @@ async function handle(sock, msg, jid, id, content) {
   }
   let lines;
   try {
-    lines = await replyToNote({ id, text, typed: !audio, durationMs: Number(audio?.seconds || 0) * 1000 });
+    let line;
+    if (process.env.KIKI_WORKER_TOKEN) {
+      const response=await fetch((process.env.KIKI_API_URL || 'http://127.0.0.1:3000')+'/internal/enrollment/reply',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.KIKI_WORKER_TOKEN},
+        body:JSON.stringify({id,text,voice:!!audio}),signal:AbortSignal.timeout(10000)
+      });
+      if(!response.ok) throw Error('Enrollment reply HTTP '+response.status);
+      ({line}=await response.json());
+    }
+    lines = line ? [line] : await replyToNote({ id, text, typed: !audio, durationMs: Number(audio?.seconds || 0) * 1000 });
   } catch (err) {
     console.warn('Kiki API:', err.message);
     await send({ text: 'I couldn’t finish that reply. Please try again in a moment.' });
     return;
   }
   for (const line of lines) {
+    if (/https?:\/\//.test(line)) { await send({text:line}); continue; }
     let payload = { text: line };
     try {
       payload = { audio: await opus(await api('tts', { text: line })), mimetype: 'audio/ogg; codecs=opus', ptt: true };

@@ -1,0 +1,19 @@
+export function keywordGoal(s) {
+  if (/interview|job|naukri|साक्षात्कार|इंटरव्यू|नौकरी|வேலை|நேர்காணல்|ఉద్యోగం|ఉద్యోగ|ఇంటర్వ్యూ/i.test(s)) return 'job';
+  if (/ielts|college|exam|studies|पढ़ाई|परीक्षा|कॉलेज|படிப்பு|தேர்வு|கல்லூரி|చదువు|పరీక్ష|కాలేజీ/i.test(s)) return 'study';
+  if (/abroad|visa|canada|\buk\b|gulf|विदेश|वी[जज़]+ा|कनाडा|வெளிநாடு|విదేశ/i.test(s)) return 'abroad';
+  return 'personal';
+}
+function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+export function deadline(text,base=today()) {
+  let s=text.toLowerCase().replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
+  const numberWords={one:1,two:2,three:3,five:5,seven:7,ten:10,fifteen:15,twenty:20,thirty:30,'एक':1,'दो':2,'तीन':3,'सात':7,'दस':10,'पंद्रह':15,'तीस':30};
+  for(const [word,n] of Object.entries(numberWords)) s=s.replace(new RegExp('(?:^|\\s)'+word+'(?=\\s)','gu'),' '+n);
+  const period=s.match(/(\d+)\s*(weeks?|months?|हफ्ते|हफ़्ते|सप्ताह|महीन[ेा]|வாரம்|வாரங்கள்|மாதம்|மாதங்கள்|వారం|వారాలు|నెల|నెలలు)/u);
+  if(period) s=s.replace(period[0],Number(period[1])*(/month|महीन|மாத|నెల/.test(period[2])?30:7)+' days');
+  let days=/tomorrow|कल|\bkal\b|நாளை|రేపు/.test(s)?1:/next week|अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह/.test(s)?7:Number(s.match(/(\d{1,3})\s*(?:days?|दिन|நாட்கள்|நாள்|రోజులు|రోజు)/u)?.[1]);
+  const iso=s.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  if(iso){const d=Date.parse(iso);if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==iso)return null;days=(d-Date.parse(base))/86400000;}
+  if (!Number.isInteger(days)||days<0||days>730) return null;
+  return {deadline_date:new Date(Date.parse(base)+days*86400000).toISOString().slice(0,10),plan_length_days:Math.max(1,days)};
+}

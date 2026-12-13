@@ -1,3 +1,6 @@
+import { keywordGoal, deadline } from '../services/goalInputs.js';
+export { keywordGoal, deadline };
+import { session } from './enrollment.js';
 import express from 'express';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { db, users, messages } from '../db.js';
@@ -30,6 +33,8 @@ router.use(express.json({limit:'12kb'}));
 router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
 const digest=v=>createHash('sha256').update(v).digest('hex');
 function current(req) {
+  const learner=session(req);
+  if (learner) return users.get(learner);
   const key=/(?:^|;\s*)kiki_mentor=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
   return key && db.prepare('SELECT u.* FROM users u JOIN mentor_sessions s ON s.user_id=u.id WHERE s.digest=? AND s.expires>?').get(digest(key),Date.now());
 }
@@ -73,12 +78,6 @@ router.post('/begin',(req,res)=>{
   res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).json(snapshot(users.get(id)));
 });
 const langs={Hindi:/hindi|हिंदी|हिन्दी/i,English:/english|अंग्रेज़?ी|इंग्लिश/i,Tamil:/tamil|तमिल|தமிழ்/i,Telugu:/telugu|तेलुगु|తెలుగు/i,Other:/other|अन्य/i};
-export function keywordGoal(s) {
-  if (/interview|job|naukri|साक्षात्कार|इंटरव्यू|नौकरी|வேலை|நேர்காணல்|ఉద్యోగం|ఉద్యోగ|ఇంటర్వ్యూ/i.test(s)) return 'job';
-  if (/ielts|college|exam|studies|पढ़ाई|परीक्षा|कॉलेज|படிப்பு|தேர்வு|கல்லூரி|చదువు|పరీక్ష|కాలేజీ/i.test(s)) return 'study';
-  if (/abroad|visa|canada|\buk\b|gulf|विदेश|वी[जज़]+ा|कनाडा|வெளிநாடு|విదేశ/i.test(s)) return 'abroad';
-  return 'personal';
-}
 const categories=['job','personal','study','abroad'];
 async function goalCategory(text,choice) {
   if(categories.includes(choice)) return choice;
@@ -89,19 +88,6 @@ async function goalCategory(text,choice) {
     if(categories.includes(json?.category)) return json.category;
   } catch {}
   return keywordGoal(text);
-}
-function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
-export function deadline(text,base=today()) {
-  let s=text.toLowerCase().replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
-  const numberWords={one:1,two:2,three:3,five:5,seven:7,ten:10,fifteen:15,twenty:20,thirty:30,'एक':1,'दो':2,'तीन':3,'सात':7,'दस':10,'पंद्रह':15,'तीस':30};
-  for(const [word,n] of Object.entries(numberWords)) s=s.replace(new RegExp('(?:^|\\s)'+word+'(?=\\s)','gu'),' '+n);
-  const period=s.match(/(\d+)\s*(weeks?|months?|हफ्ते|हफ़्ते|सप्ताह|महीन[ेा]|வாரம்|வாரங்கள்|மாதம்|மாதங்கள்|వారం|వారాలు|నెల|నెలలు)/u);
-  if(period) s=s.replace(period[0],Number(period[1])*(/month|महीन|மாத|నెల/.test(period[2])?30:7)+' days');
-  let days=/tomorrow|कल|\bkal\b|நாளை|రేపు/.test(s)?1:/next week|अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह/.test(s)?7:Number(s.match(/(\d{1,3})\s*(?:days?|दिन|நாட்கள்|நாள்|రోజులు|రోజు)/u)?.[1]);
-  const iso=s.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
-  if(iso){const d=Date.parse(iso);if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==iso)return null;days=(d-Date.parse(base))/86400000;}
-  if (!Number.isInteger(days)||days<0||days>730) return null;
-  return {deadline_date:new Date(Date.parse(base)+days*86400000).toISOString().slice(0,10),plan_length_days:Math.max(1,days)};
 }
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
 router.use('/plans/:token/checkout',checkout);
@@ -147,6 +133,31 @@ router.post('/answer',async(req,res,next)=>{
   })();
   res.status(saved?200:409).json(snapshot(users.get(u.id)));
  } catch(e){next(e);}
+});
+// Audio stays in memory. Only an active call's owner can submit a spoken turn.
+const transcribing=new Set();
+router.post('/call/:id/transcribe',express.raw({type:['audio/webm','audio/mp4','audio/ogg'],limit:'1mb'}),async(req,res)=>{
+  const callId=Number(req.params.id);
+  const live=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id
+    WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL AND unixepoch(c.started_at)+m.seconds>?`).get(callId,req.mentor.id,Date.now()/1000);
+  if(!live) return res.sendStatus(409);
+  if(!Buffer.isBuffer(req.body)||!req.body.length) return res.sendStatus(415);
+  const key=process.env.SARVAM_API_KEY?.trim();
+  if(!key || transcribing.has(callId)) return res.sendStatus(503);
+  transcribing.add(callId);
+  try {
+    const mime=req.headers['content-type'].split(';')[0].trim().toLowerCase();
+    const form=new FormData();
+    form.append('file',new Blob([req.body],{type:mime}),'turn.'+mime.slice(6));
+    form.append('model','saaras:v4');
+    form.append('mode','codemix');
+    const r=await fetch('https://api.sarvam.ai/speech-to-text',{method:'POST',body:form,
+      headers:{'api-subscription-key':key},signal:AbortSignal.timeout(15000)});
+    if(!r.ok) throw Error('HTTP '+r.status);
+    res.json({text:(await r.json()).transcript?.trim() || ''});
+  } catch {
+    res.status(503).json({error:'Voice transcription is temporarily unavailable.'});
+  } finally {transcribing.delete(callId);}
 });
 router.use((req,res,next)=>{
   if(req.mentor.mentor_step!==6) return res.sendStatus(409);

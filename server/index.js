@@ -16,7 +16,7 @@ import adminRouter from './routes/admin.js';
 import ttsRouter from './routes/tts.js';
 
 import { landingServer } from './public.js';
-import { workerJobs } from './routes/enrollment.js';
+import { enrollment, workerJobs } from './routes/enrollment.js';
 
 import { startContextIndex } from './services/context.js';
 startContextIndex();
@@ -25,6 +25,7 @@ app.disable('x-powered-by');
 app.post('/mentor-api/payment-events',paymentEvents);
 app.use(express.json({ limit: '10mb' })); // room for base64 audio later
 
+app.use('/signup',enrollment);
 app.use('/mentor-api',mentor);
 app.use('/internal/enrollment', workerJobs);
 // ---- API ----
