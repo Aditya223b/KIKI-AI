@@ -175,3 +175,13 @@ export const grantMinutes = db.transaction(
     );
   },
 );
+
+// The limits allowance() applies, for the policies page. Read-only.
+export function bankLimits() {
+  return {
+    dailyMinutes: setting('KIKI_DAILY_MINUTES', 30),
+    trialCalls: setting('KIKI_TRIAL_CALLS', 2),
+    trialMinutes: setting('KIKI_TRIAL_MINUTES', 5),
+    trialDays: setting('KIKI_TRIAL_DAYS', 7),
+  };
+}

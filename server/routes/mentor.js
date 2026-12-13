@@ -21,6 +21,11 @@ import { latestProgress, readPlan } from '../services/mentorPlan.js';
 import { config } from '../config.js';
 import { currentLearner } from '../services/learnerSession.js';
 import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
+import { buildDashboard } from '../services/dashboard.js';
+import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
+import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
+import { dashboardLink } from '../services/callLink.js';
+import '../services/callScores.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -142,7 +147,62 @@ export async function answerStep(u,b){
   })();
   return [saved?200:409,snapshot(users.get(u.id))];
 }
+// Public: the policies page, rendered from config/policies.json.
+router.get('/policies',(req,res)=>{res.set('Cache-Control','public, max-age=300');res.json(policies());});
+// Public: "Send me a link on WhatsApp". The answer is the same whether or not the number is
+// registered; a registered learner gets a fresh signed /me link through the worker outbox.
+db.exec(`CREATE TABLE IF NOT EXISTS login_link_requests(phone TEXT NOT NULL, ip TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS login_link_time ON login_link_requests(created);`);
+const linkReply={ok:true,message:'If this number is registered, Kiki will send you a link on WhatsApp.'};
+router.post('/login-link',(req,res)=>{
+  const phone=String(req.body?.phone||'').replace(/[\s()-]/g,'');
+  if(!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({error:'Enter your full WhatsApp number with country code, like +91 98765 43210.'});
+  const now=Date.now(), byPhone=phoneDigest(phone), byIp=digest('ip:'+(req.ip||'local'));
+  const limited=db.transaction(()=>{
+    db.prepare('DELETE FROM login_link_requests WHERE created<?').run(now-3600000);
+    if(db.prepare('SELECT count(*) n FROM login_link_requests WHERE phone=?').get(byPhone).n>=3 ||
+       db.prepare('SELECT count(*) n FROM login_link_requests WHERE ip=?').get(byIp).n>=20) return true;
+    db.prepare('INSERT INTO login_link_requests VALUES(?,?,?)').run(byPhone,byIp,now);
+    const learner=db.prepare('SELECT e.learner FROM enrollments e JOIN users u ON u.id=e.learner WHERE e.phone=? AND u.mentor_step>0').get(phone)?.learner;
+    if(learner) db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'link',?,?)")
+      .run(phone,'Here is your private Kiki dashboard link. It works for one hour: '+dashboardLink(learner),now,now+15*60000);
+    return false;
+  })();
+  if(limited) return res.status(429).json({error:'Too many requests. Try again in an hour.'});
+  res.status(202).json(linkReply);
+});
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
+// The learner's dashboard. Each section is built on its own; see services/dashboard.js.
+router.get('/dashboard',async(req,res,next)=>{
+  try { res.json(await buildDashboard(req.mentor)); } catch(e){ next(e); }
+});
+const LANGUAGES=['Hindi','English','Tamil','Telugu','Other'];
+const clock=/^([01]\d|2[0-3]):[0-5]\d$/;
+router.patch('/settings',(req,res)=>{
+  const b=req.body;
+  if(!b || typeof b!=='object' || Array.isArray(b)) return res.sendStatus(400);
+  const bad=field=>res.status(422).json({field});
+  if(b.dailyCallTime!==undefined && b.dailyCallTime!==null && !clock.test(b.dailyCallTime)) return bad('dailyCallTime');
+  for(const f of ['quietStart','quietEnd']) if(b[f]!==undefined && !clock.test(b[f])) return bad(f);
+  if(b.paused!==undefined && typeof b.paused!=='boolean') return bad('paused');
+  if(b.comfortLanguage!==undefined && !LANGUAGES.includes(b.comfortLanguage)) return bad('comfortLanguage');
+  const id=req.mentor.id;
+  db.transaction(()=>{
+    if(b.comfortLanguage) db.prepare('UPDATE users SET comfort_language=?,mother_tongue=? WHERE id=?').run(b.comfortLanguage,b.comfortLanguage,id);
+    if(b.dailyCallTime) db.prepare('UPDATE users SET call_time=? WHERE id=?').run(b.dailyCallTime,id);
+    saveJourneySettings(id,{dailyTime:b.dailyCallTime,quietStart:b.quietStart,quietEnd:b.quietEnd,paused:b.paused});
+  })();
+  const j=journeySettings(id), user=users.get(id);
+  const time=j?.dailyTime ?? user.call_time ?? null;
+  res.json({dailyCallTime:time,quietStart:j?.quietStart??null,quietEnd:j?.quietEnd??null,paused:j?j.paused:null,
+    comfortLanguage:user.comfort_language||null,reminders:Boolean(j),
+    insideQuietHours:Boolean(j && time && inQuietHours(time,j.quietStart,j.quietEnd))});
+});
+// "Delete my data": every row about this learner, in one transaction, then sign out.
+router.delete('/me',(req,res)=>{
+  deleteLearner(req.mentor.id);
+  res.clearCookie('kiki_mentor',{path:'/'}).clearCookie('kiki_session',{path:'/'}).sendStatus(204);
+});
 router.use('/plans/:token/checkout',checkout);
 // The signed-in learner's own memory map. Never takes a user id from the request.
 router.get('/memory',(req,res)=>res.json(memoryView(req.mentor.id)));

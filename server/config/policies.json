@@ -1,0 +1,76 @@
+{
+  "updated": "2026-12-13",
+  "numbers": {
+    "refundDays": 7,
+    "refundMaxUsedPercent": 10,
+    "transcriptDays": 90,
+    "unpromptedPerDay": 1,
+    "minimumAge": 18,
+    "helplineName": "Tele-MANAS",
+    "helplineNumber": "14416"
+  },
+  "sections": [
+    {
+      "id": "trial",
+      "title": "Free trial",
+      "items": [
+        { "text": "Your first call plus one practice call: {trialCalls} calls of up to {trialMinutes} minutes, about {trialTotalMinutes} minutes in all." },
+        { "text": "The trial ends {trialDays} days after your first call." }
+      ]
+    },
+    {
+      "id": "minutes",
+      "title": "Minutes",
+      "items": [
+        { "text": "Minutes are counted per second, from when the call connects to when it ends." },
+        { "text": "You can practise up to {dailyCapMinutes} minutes a day. The day resets at midnight India time." },
+        { "text": "Unused minutes stay in your balance until your pack ends." },
+        { "text": "A top-up adds minutes to your active pack and ends when the pack does." }
+      ]
+    },
+    {
+      "id": "messages",
+      "title": "WhatsApp messages",
+      "items": [
+        { "text": "Kiki sends at most {unpromptedPerDay} message a day that you didn’t ask for." },
+        { "text": "Never during your quiet hours (by default {quietStart} to {quietEnd} India time). You can change them on your dashboard." },
+        { "text": "If you ask Kiki for a time, like “call me at 6”, that one message is sent even inside quiet hours." },
+        { "text": "Reply “stop” on WhatsApp, or tap Pause on your dashboard, to pause reminders. Your minutes are not affected." }
+      ]
+    },
+    {
+      "id": "payments",
+      "title": "Payments",
+      "items": [
+        { "text": "Minutes are added only after your payment is verified, and only once for each payment." },
+        { "text": "Prices, minutes and validity are shown before you pay." }
+      ]
+    },
+    {
+      "id": "refunds",
+      "title": "Refunds",
+      "items": [
+        { "text": "Full refund within {refundDays} days of buying if you have used less than {refundMaxUsedPercent}% of the pack.", "draft": true }
+      ]
+    },
+    {
+      "id": "data",
+      "title": "Your data",
+      "items": [
+        { "text": "Call audio is not stored. It is turned into text and then discarded." },
+        { "text": "Call transcripts are kept for {transcriptDays} days.", "draft": true },
+        { "text": "You can edit, delete and download your memory map on your dashboard." },
+        { "text": "“Delete my data” on your dashboard removes your account, calls, messages, memory map, scores and settings. Payments are kept only as anonymous records (amount, date and payment ID)." }
+      ]
+    },
+    {
+      "id": "safety",
+      "title": "Safety",
+      "items": [
+        { "text": "Kiki is for adults aged {minimumAge} and over." },
+        { "text": "Kiki is an AI, not a person." },
+        { "text": "If you are in crisis or thinking of harming yourself, call {helplineName} on {helplineNumber}. It is free and open 24×7." }
+      ]
+    }
+  ]
+}
