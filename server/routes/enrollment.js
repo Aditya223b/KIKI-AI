@@ -24,6 +24,11 @@ db.exec(`
 `);
 if (!db.prepare('PRAGMA table_info(login_attempts)').all().some(c=>c.name==='entry_code'))
   db.exec('ALTER TABLE login_attempts ADD COLUMN entry_code TEXT');
+db.exec('CREATE TABLE IF NOT EXISTS whatsapp_contact (id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT NOT NULL)');
+function chatUrl() {
+  const contact=db.prepare('SELECT phone FROM whatsapp_contact WHERE id=1').get();
+  return contact ? 'https://wa.me/'+contact.phone : null;
+}
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('hex');
 const minute = 60000;
@@ -38,7 +43,7 @@ export function session(req) {
 
 export const enrollment = Router();
 enrollment.use((_req,res,next) => { res.set('Cache-Control','no-store'); next(); });
-enrollment.get('/session', (req,res) => res.json({ signedIn: Boolean(session(req)), channel:'whatsapp' }));
+enrollment.get('/session', (req,res) => res.json({ signedIn: Boolean(session(req)), channel:'whatsapp', chatUrl:chatUrl() }));
 enrollment.post('/logout', (req,res) => {
   db.prepare('DELETE FROM login_sessions WHERE digest=?').run(hash(cookie(req) || ''));
   res.clearCookie('kiki_session', { path: '/' }).sendStatus(204);
@@ -83,13 +88,17 @@ enrollment.post('/verify', (req,res) => {
       db.prepare('INSERT INTO enrollments VALUES (?,?,?)').run(attempt.phone,id,now);
     }
     if (!users.get(id)) users.create(id);
-    if (joinJourney(id)) {
-      recordSource(id,attempt.entry_code);
-      enqueue.run(attempt.phone,intro,'voice',null,now,now+86400000);
-    }
+    if (joinJourney(id)) recordSource(id,attempt.entry_code);
+    const stage=db.prepare('SELECT stage FROM wa_journey WHERE learner=?').get(id).stage;
+    const greeting=stage==='age' ? intro : stage==='underage' ? 'Kiki practice is for adults aged 18 and over.'
+      : stage==='ready' ? 'Welcome back! Say “call” when you’re ready to practise with me.'
+      : stage==='deadline' ? 'Welcome back! Is there a date you’re getting ready for? Send me a voice note, or say “no deadline”.'
+      : 'Welcome back! Send me a voice note about why you want to feel more confident speaking English.';
+    const pending=db.prepare("SELECT 1 FROM outbound_notes WHERE phone=? AND type='voice' AND expires>?").get(attempt.phone,now);
+    if (!pending) enqueue.run(attempt.phone,greeting,'voice',challenge,now,now+86400000);
     db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),id,now+sessionAge);
   })();
-  res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true});
+  res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true,chatUrl:chatUrl()});
 });
 
 enrollment.post('/join', (req,res)=>{
@@ -123,7 +132,10 @@ workerJobs.post('/reply',(req,res)=>{
   }
   res.json({line});
 });
-workerJobs.post('/claim', (_req,res) => {
+workerJobs.post('/claim', (req,res) => {
+  const sender=req.body?.sender;
+  if(typeof sender==='string' && /^[1-9]\d{7,14}$/.test(sender))
+    db.prepare('INSERT INTO whatsapp_contact VALUES (1,?) ON CONFLICT(id) DO UPDATE SET phone=excluded.phone WHERE phone<>excluded.phone').run(sender);
   const now = Date.now();
   const job = db.transaction(() => {
     const expired=db.prepare(`SELECT DISTINCT c.user_id FROM calls c JOIN mentor_calls m ON m.call_id=c.id

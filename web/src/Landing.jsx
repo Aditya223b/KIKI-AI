@@ -16,14 +16,15 @@ export default function Landing() {
   const [consent,setConsent] = useState(false);
   const [challenge,setChallenge] = useState('');
   const [signed,setSigned] = useState(false);
+  const [chatUrl,setChatUrl] = useState(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  useEffect(()=>{signup('session').then(s=>{setSigned(s.signedIn);}).catch(()=>{});},[]);
+  useEffect(()=>{signup('session').then(s=>{setChatUrl(s.chatUrl); setSigned(s.signedIn);}).catch(()=>{});},[]);
   async function submit(event) {
     event.preventDefault();
     setBusy(true); setError('');
     try {
-      if (challenge) {await signup('verify',{challenge,code}); setSigned(true);}
+      if (challenge) {const result=await signup('verify',{challenge,code}); setChatUrl(result.chatUrl); setSigned(true);}
       else {const result=await signup('start',{phone,consent,src:new URLSearchParams(location.search).get('code') || new URLSearchParams(location.search).get('src')}); setChallenge(result.challenge);}
     } catch (e) {setError(e.message);} finally {setBusy(false);}
   }
@@ -34,7 +35,7 @@ export default function Landing() {
       <p className="join-lead">Meet Kiki on WhatsApp. Send a voice note about your English goal, then join a five-minute practice call in your browser.</p>
       <div className="join-wave" aria-hidden="true">{Array.from({length:43},(_,i)=><i key={i} style={{height:(10+Math.abs(Math.sin(i*.61)*Math.cos(i*.15))*56)+'px'}}/>)}</div>
     </section><section className="join-card">
-      {signed ? <div role="status"><h2>Thank you!</h2><p>Open WhatsApp and go to your chat with Kiki. Send a voice note there to continue practising.</p></div> :
+      {signed ? <div role="status"><h2>Thank you!</h2><p>Open your chat with Kiki and reply to her greeting with a voice note.</p>{chatUrl && <a className="join-chat" href={chatUrl}>Open Kiki on WhatsApp</a>}</div> :
         <form onSubmit={submit}><h2>{challenge?'Check WhatsApp':'Start practising'}</h2>
         <p>{challenge?`Enter the six-digit code sent to ${phone}. It’s valid for ten minutes.`:`Sign in with your WhatsApp number. Kiki will send a six-digit code to that number on WhatsApp. Kiki will welcome new learners with a WhatsApp voice note.`}</p>
         {challenge?<label>Verification code<input autoFocus autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value)}/></label>:
