@@ -116,7 +116,8 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.deepEqual(await onboardTurn('I work in a school',0),detail);
     assert.match(detail.text,/English to help/);
     assert.match((await onboardTurn('I have a job interview',1)).text,/milestone/i);
-    assert.match((await onboardTurn('no deadline',2)).text,/days a week/i);
+    assert.match((await onboardTurn('I wanna do it by next month',2)).text,/days a week/i);
+    assert.equal(JSON.parse(users.get(id).call_profile).timing,'I wanna do it by next month');
     assert.equal((await onboardTurn('Three days a week',3)).stage,'think');
     const savedProfile=JSON.parse(users.get(id).call_profile);
     assert.equal(savedProfile.situation,'I work in a school');

@@ -358,7 +358,7 @@ export async function exerciseTurn(user, call, input) {
     input.noise ||
     !spoken ||
     (typeof input.sttConfidence === 'number'
-      ? input.sttConfidence < config.behaviour.sttMinConfidence
+      ? state.stage !== 'onboarding' && input.sttConfidence < config.behaviour.sttMinConfidence
       : (!state.firstConversation && state.stage !== 'onboarding' && normalize(spoken).split(' ').length < 2))
   ) {
     state.text = spoken
@@ -401,7 +401,8 @@ export async function exerciseTurn(user, call, input) {
     state.text = tell('I’m good, thanks for asking! How are you doing?', 'मैं अच्छी हूँ! आप कैसे हैं?');
   } else if (state.stage === 'onboarding') {
     const history=messages.listCall(call.id,8).map(({role,text})=>({role,text}));
-    profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached(),history);
+    profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached(),history,undefined,state.pendingField);
+    state.pendingField=profileUpdate.asks || null;
     state.text = profileUpdate.text;
     if(profileUpdate.evidence && !input.typed) {
       state.focus.evidence=profileUpdate.evidence;

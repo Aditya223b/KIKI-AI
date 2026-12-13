@@ -39,7 +39,9 @@ export function readCallProfile(user) {
   return p;
 }
 export function onboardingPrompt(profile, lang) {
-  const field = nextField(profile);
+  return questionFor(nextField(profile),lang);
+}
+function questionFor(field,lang) {
   if (!field) return '';
   const translations = {
     Hindi:['आजकल आप क्या करते हैं?','अंग्रेज़ी आपके किस काम आएगी?','क्या कोई तारीख या खास मौका है?','हफ़्ते में कितने दिन बात करना चाहेंगे?'],
@@ -55,10 +57,18 @@ function duration(text) {
   const n = m && (numbers[m[1]] || Number(m[1]));
   return n > 0 && n <= 60 ? n : null;
 }
-export async function onboardingAnswer(user, profile, spoken, useModel, history=[], generate=generateJSON) {
+export async function onboardingAnswer(user, profile, spoken, useModel, history=[], generate=generateJSON, pendingField=null) {
   const field=nextField(profile), p={...profile};
   const value=spoken.trim(), lang=user.comfort_language;
   let answer={};
+  const lastLine=history.filter(m=>m.role==='kiki').at(-1)?.text || '';
+  const asked=fields.includes(pendingField) ? pendingField :
+    fields.find(k=>lastLine.includes(questionFor(k,lang))) ||
+    (/milestone|deadline|by when|when.*ready/i.test(lastLine) ? 'timing' : null);
+  const clarification=/^(?:wait[, ]+)?(?:what (?:does|do you mean|is a)|why (?:are|do) you|can you (?:explain|repeat)|could you (?:explain|repeat))/i.test(value);
+  const direct=asked && value && !clarification && !/\b(?:rather talk about|change the subject|switch (?:to|topics))\b/i.test(value) && safe(value);
+  const directSchedule=direct && ['timing','cadence'].includes(asked) && !/\b(?:travel|vacation|holiday)\b/i.test(value);
+
   if(lang==='English' && /(?:what.*mean|what.*is|what.*a)\b.*\b(?:milestone|deadline)\b|(?:milestone|deadline).*mean/i.test(value)){
     return {profile:p,next:field,text:'A milestone is something you’re working towards, like giving a presentation. A deadline is the date you need to be ready.'};
   }
@@ -71,10 +81,10 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
     timing:/^(?:no (?:deadline|date)|no rush|tomorrow|next week|in (?:\d+|one|two|three|four|five) (?:days?|weeks?|months?)|\d{4}-\d{2}-\d{2})[.! ]*$/i,
   };
   const simpleAnswer=(field==='timing' && /^(no|none|nope|not really)[.! ]*$/i.test(value)) || simple && (field==='timing'||field==='cadence'||(!targetDate(value,Date.now()) && !daysPerWeek(value))) && (field==='cadence' ? daysPerWeek(value)>0 : patterns[field]?.test(value));
-  if (useModel && !(simpleAnswer && ['timing','cadence'].includes(field)) && !skip.test(value) && safe(value)) {
+  if (useModel && !directSchedule && !(simpleAnswer && ['timing','cadence'].includes(field)) && !skip.test(value) && safe(value)) {
     try {
       const {json}=await generate({purpose:'call-onboarding',maxTokens:420,temperature:0.45,
-        system:firstCallVoice + ` Respond in the chosen language. Return a JSON object with reply first (your entire spoken turn), followed by any explicitly supplied profile fields: situation (work, studies or daily life), goal (what English would help with), timing (deadline), cadence (days per week), difficulty (self-described), minutes (daily practice). Include only exact short quotes from the current learner turn. Omit unrelated fields. A holiday date is not an English deadline. The suggested question is optional. If the learner independently explains a reason or narrates an event in English, evidence may contain one exact excerpt demonstrating it; omit it for an echo, question or isolated phrase.`,
+        system:firstCallVoice + ` Respond in the chosen language. Return a JSON object with reply first (your entire spoken turn), followed by any explicitly supplied profile fields: situation (work, studies or daily life), goal (what English would help with), timing (deadline), cadence (days per week), difficulty (self-described), minutes (daily practice). Include only exact short quotes from the current learner turn. Omit unrelated fields. A holiday date is not an English deadline. The suggested question is optional. Return asks as situation, goal, timing, or cadence only if your reply actually asks for that detail; otherwise null. Do not ask again for information the learner just gave. If the learner independently explains a reason or narrates an event in English, evidence may contain one exact excerpt demonstrating it; omit it for an echo, question or isolated phrase.`,
         messages:[{role:'user',text:JSON.stringify({known:p,recentConversation:history,question:onboardingPrompt(p,lang),language:lang,learner:value})}]});
       answer=json||{};
     } catch { /* The same questions and profile work offline. */ }
@@ -83,12 +93,14 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
     const q=answer[k];
     if(typeof q==='string' && q.trim() && q.length<=240 && value.includes(q) && safe(q)) p[k]=q;
   }
-  const dated=field==='timing' && /^(?:no|none|nope|not really|no date)[.! ]*$/i.test(value)
+  if(direct && !p[asked])
+    p[asked]=value.slice(0,240);
+  const dated=(asked || field)==='timing' && /^(?:no|none|nope|not really|no date)[.! ]*$/i.test(value)
     ? {deadline_date:null,plan_length_days:7} : targetDate(value,Date.now());
   const mins=duration(value);
-  if(field==='timing' && dated && (p.timing || simpleAnswer || /deadline|milestone|interview|exam/i.test(value)) && safe(value)) p.timing=dated.deadline_date || 'no deadline';
+  if((asked || field)==='timing' && dated && (p.timing || simpleAnswer || /deadline|milestone|interview|exam/i.test(value)) && safe(value)) p.timing=direct && asked==='timing' ? value.slice(0,240) : dated.deadline_date || 'no deadline';
   if(mins && (field==='minutes'||/daily|each day|every day|a day/i.test(value))) p.minutes=String(mins)+' minutes';
-  if(skip.test(value)) p[field]='skipped';
+  if(skip.test(value)) p[asked || field]='skipped';
   else if(!useModel || !Object.keys(answer).length) {
     if(!p[field] && safe(value) && !/[?？]$/.test(value) && !/^(?:hi|hello|yes|okay|thank you)[.! ]*$/i.test(value)
         && (simpleAnswer || (field==='goal' && /interview|english|exam/i.test(value)) || (field==='timing' && dated && /deadline|milestone|interview|exam/i.test(value)))) p[field]=value.slice(0,240);
@@ -96,12 +108,14 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
   if(field==='cadence' && !p.cadence && daysPerWeek(value)) p.cadence=value.slice(0,120);
   if(p.cadence) p.daysPerWeek=daysPerWeek(p.cadence);
   const next=nextField(p);
-  const reply = typeof answer.reply==='string' && answer.reply.trim().length<=320 && safe(answer.reply) && answer.reply.trim();
+  const repeatsAnsweredField=fields.includes(answer.asks) && Boolean(p[answer.asks]);
+  const reply = !repeatsAnsweredField && typeof answer.reply==='string' && answer.reply.trim().length<=320 && safe(answer.reply) && answer.reply.trim();
   const topical = lang==='English' && !simpleAnswer && casualFollowup(value,history);
   const evidence = !/[?？]$/.test(value) && typeof answer.evidence==='string' && answer.evidence.length>=8 && value.includes(answer.evidence)
     && safe(answer.evidence) && !history.some(m=>m.role==='kiki' && m.text.toLowerCase().includes(answer.evidence.toLowerCase())) ? answer.evidence : null;
-  return {profile:p,next,evidence,dated:p.timing && (field==='timing' || answer.timing) ? dated : null,mins:duration(p.minutes||''),
-    text:reply || topical || onboardingPrompt(p,lang) || 'What happened in your day today?'};
+  const text=reply || topical || onboardingPrompt(p,lang) || 'What happened in your day today?';
+  const asks=reply ? (fields.includes(answer.asks) ? answer.asks : null) : topical ? null : next;
+  return {profile:p,next,evidence,asks,dated:p.timing && ((asked || field)==='timing' || answer.timing) ? dated : null,mins:duration(p.minutes||''),text};
 
 }
 export function saveCallProfile(id,result) {
