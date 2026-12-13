@@ -1,6 +1,7 @@
+import { cardPng } from '../services/journeyCard.js';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { joinJourney, intro, journeyReply, redeem, queueDue } from '../services/whatsappJourney.js';
+import { joinJourney, welcomeAdult, intro, journeyReply, redeem, queueDue } from '../services/whatsappJourney.js';
 import { finishExpired } from '../services/finishCall.js';
 import { recordSource } from '../services/source.js';
 import { db, users } from '../db.js';
@@ -45,6 +46,8 @@ const wrongCode = db.transaction((phone, now) => {
 });
 if (!db.prepare('PRAGMA table_info(login_attempts)').all().some(c=>c.name==='entry_code'))
   db.exec('ALTER TABLE login_attempts ADD COLUMN entry_code TEXT');
+if (!db.prepare('PRAGMA table_info(login_attempts)').all().some(c=>c.name==='adult_at'))
+  db.exec('ALTER TABLE login_attempts ADD COLUMN adult_at TEXT');
 db.exec('CREATE TABLE IF NOT EXISTS whatsapp_contact (id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT NOT NULL)');
 function chatUrl() {
   const contact=db.prepare('SELECT phone FROM whatsapp_contact WHERE id=1').get();
@@ -73,6 +76,7 @@ enrollment.post('/logout', (req,res) => {
 enrollment.post('/start', (req,res) => {
   const phone = String(req.body.phone || '').replace(/[\s()-]/g,'');
   if (!/^\+[1-9]\d{7,14}$/.test(phone) || req.body.consent !== true) return res.status(400).json({error:'Enter your full number with country code and agree to receive messages.'});
+  if (req.body.adult !== true) return res.status(400).json({error:'Please confirm you are at least 18 to sign up.'});
   if (!process.env.KIKI_WORKER_TOKEN) return res.status(503).json({error:'WhatsApp signup is temporarily unavailable.'});
   const now = Date.now();
   // The public listener accepts traffic from the dedicated reverse proxy. Only use
@@ -88,7 +92,7 @@ enrollment.post('/start', (req,res) => {
   // The code is stored only as a hash. Every number gets the same answer, registered or not.
   const id = token(), code = String(randomInt(10 ** (rules.otpDigits - 1), 10 ** rules.otpDigits));
   db.transaction(() => {
-    db.prepare('INSERT INTO login_attempts(id,phone,source,created,digest,entry_code) VALUES(?,?,?,?,?,?)').run(id,phone,source,now,hash(id+code),String(req.body.src || '').slice(0,50));
+    db.prepare('INSERT INTO login_attempts(id,phone,source,created,digest,entry_code,adult_at) VALUES(?,?,?,?,?,?,?)').run(id,phone,source,now,hash(id+code),String(req.body.src || '').slice(0,50),new Date(now).toISOString());
     enqueue.run(phone,code,'code',id,now,now+ttl);
   })();
   res.status(202).json({ challenge:id, channel:'whatsapp' });
@@ -99,7 +103,7 @@ enrollment.post('/verify', (req,res) => {
   const now = Date.now();
   const attempt = db.prepare('SELECT * FROM login_attempts WHERE id=? AND created>?').get(challenge,now-ttl);
   const denied = () => res.status(401).json({error:'Check your code or request a new one.'});
-  if (!attempt) return denied();
+  if (!attempt?.adult_at) return denied();
   if (lockedUntil(attempt.phone,now)) return res.status(429).json(lockedReply);
   if (attempt.guesses >= rules.otpMaxWrong) return denied();
   // Not delivered yet (or the number has no WhatsApp): the same answer as a wrong code.
@@ -107,6 +111,8 @@ enrollment.post('/verify', (req,res) => {
   db.prepare('UPDATE login_attempts SET guesses=guesses+1 WHERE id=?').run(challenge);
   if (attempt.digest.length !== 64 || !timingSafeEqual(Buffer.from(hash(challenge+code)),Buffer.from(attempt.digest)))
     return wrongCode(attempt.phone,now) ? res.status(429).json(lockedReply) : denied();
+  if (db.prepare("SELECT 1 FROM wa_journey WHERE stage='underage' AND learner=coalesce((SELECT learner FROM enrollments WHERE phone=?),?)").get(attempt.phone,attempt.learner))
+    return res.status(403).json({error:'Kiki practice is available to adults aged 18 and over.'});
   const value = token();
   db.transaction(() => {
     db.prepare('DELETE FROM otp_locks WHERE phone=?').run(attempt.phone);
@@ -118,11 +124,12 @@ enrollment.post('/verify', (req,res) => {
     }
     if (!users.get(id)) users.create(id);
     if (joinJourney(id)) recordSource(id,attempt.entry_code);
+    const welcomed = welcomeAdult(id,attempt.adult_at);
     const stage=db.prepare('SELECT stage FROM wa_journey WHERE learner=?').get(id).stage;
-    const greeting=stage==='age' ? intro : stage==='underage' ? 'Kiki practice is for adults aged 18 and over.'
-      : stage==='ready' ? 'Welcome back! Say “call” when you’re ready to practise with me.'
+    const greeting=welcomed || (stage==='age' ? intro : stage==='underage' ? 'Kiki practice is for adults aged 18 and over.'
+      : stage==='ready' ? 'Welcome back to Kiki! Say “call” when you’re ready to practise with me.'
       : stage==='deadline' ? 'Welcome back! Is there a date you’re getting ready for? Send me a voice note, or say “no deadline”.'
-      : 'Welcome back! Send me a voice note about what brought you here, or say “call me”.';
+      : 'Welcome back! Send me a voice note about what brought you here, or say “call me”.');
     const pending=db.prepare("SELECT 1 FROM outbound_notes WHERE phone=? AND type='voice' AND expires>?").get(attempt.phone,now);
     if (!pending) {
       enqueue.run(attempt.phone,greeting,'voice',challenge,now,now+86400000);
@@ -184,6 +191,11 @@ workerJobs.post('/claim', (req,res) => {
     else row.payload = renderLinks(row.payload, db.prepare('SELECT learner FROM enrollments WHERE phone=?').get(row.phone)?.learner, now);
     return row;
   })();
+  if(['recap','offer'].includes(job?.type) && job.challenge){
+    const card=db.prepare('SELECT snapshot FROM journey_cards WHERE call_id=?').get(job.challenge);
+    try { if(card) job.image=cardPng(JSON.parse(card.snapshot)).toString('base64'); }
+    catch { console.warn('Journey image unavailable; delivering recap text'); }
+  }
   res.json({job});
 });
 workerJobs.post('/delivered', (req,res) => {

@@ -36,7 +36,7 @@
       "title": "Free trial",
       "items": [
         {
-          "text": "Your first call plus one practice call: {trialCalls} calls of up to {trialMinutes} minutes, about {trialTotalMinutes} minutes in all."
+          "text": "Your first conversation is free, up to {trialMinutes} minutes."
         },
         {
           "text": "The trial ends {trialDays} days after your first call."
@@ -163,7 +163,8 @@
     "daily_checkin",
     "low_minutes",
     "unpaid_plan",
-    "renewal"
+    "renewal",
+    "weekly_review"
   ],
   "draftNumbers": [
     "refundDays",

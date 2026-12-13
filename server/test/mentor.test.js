@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import express from 'express';
 
+process.env.KIKI_TRIAL_CALLS='2'; // This scenario exercises a configurable two-call trial.
 test('no-key mentor journey, attribution, resume, isolation and first-call handoff',async t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-13T06:00:00Z')});
   const dir=mkdtempSync(path.join(tmpdir(),'kiki-mentor-'));

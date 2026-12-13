@@ -352,7 +352,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         let res;
         try {
           const payload = {
-            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed}),
+            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,responseMs:turn.responseMs,speechMs:turn.speechMs}),
             text: turn.text,
             sttConfidence: turn.confidence,
             noise: turn.noise || undefined,
@@ -364,6 +364,10 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             res = await api.callTurn(user.id,start.callId,payload);
           }
           version = res.exerciseVersion;
+          if(res.maxCallSeconds && callRef.current && res.maxCallSeconds<callRef.current.maxCallSeconds){
+            callRef.current.maxCallSeconds=res.maxCallSeconds;
+            if(callRef.current.warning) callRef.current.warning.atSeconds=Math.max(1,res.maxCallSeconds-60);
+          }
           setExerciseLang(res.stage);
           pendingPrompts = [];
           silenceStage = 0;

@@ -25,7 +25,7 @@ function MinutesLeft({state}) {
 // New calls are blocked; the plan and memory map stay on the dashboard.
 function Blocked({reason}) {
   if (reason==='trial_used' || reason==='trial_expired')
-    return <p role="status">Your free calls are used up — <a href="/me#plans">see your plan</a>.</p>;
+    return <p role="status">I’m out of practice credits. <a href="/me#plans">Treat Kiki to a coffee and choose your minutes.</a></p>;
   if (reason==='daily_cap')
     return <p role="status">You’ve used today’s minutes. Come back tomorrow, or <a href="/me#plans">add minutes on your dashboard</a>.</p>;
   return <p role="status">Your plan’s minutes are used up — <a href="/me#plans">see your plan</a>.</p>;

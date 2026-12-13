@@ -76,7 +76,7 @@ test('dashboard needs a session and only shows the signed-in learner', async () 
   assert.equal(body.payments.data.recommended.id, 'deadline');
   assert.equal(body.payments.data.recommended.priceInr, 105);
   assert.equal(body.payments.data.other.id, 'intensive');
-  assert.deepEqual(body.payments.data.trial, { callsLeft: 1 });
+  assert.deepEqual(body.payments.data.trial, { callsLeft: 0 });
   assert.equal(body.settings.data.quietStart, '21:30');
   const text = JSON.stringify(body);
   assert.doesNotMatch(text, /neighbours abroad/);
@@ -128,6 +128,8 @@ test('scores: invalid JSON is retried once then dropped; valid JSON is saved wit
 });
 
 test('settings validate, and quiet hours and pause hold back unprompted WhatsApp messages', async () => {
+  process.env.KIKI_TRIAL_CALLS='2';
+  db.prepare('UPDATE calls SET started_at=?,ended_at=? WHERE id=?').run('2026-12-19T03:30:00.000Z','2026-12-19T03:35:00.000Z',callA);
   for (const body of [{ dailyCallTime: '7:30' }, { dailyCallTime: '25:00' }, { quietStart: 'night' }, { paused: 'yes' }, { comfortLanguage: 'Klingon' }])
     assert.equal((await send('settings', { method: 'PATCH', body, cookie: a.cookie })).status, 422, JSON.stringify(body));
   const saved = await (await send('settings', { method: 'PATCH', body: { dailyCallTime: '07:30' }, cookie: a.cookie })).json();

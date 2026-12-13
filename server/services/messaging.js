@@ -47,10 +47,10 @@ export const unpromptedToday = (learner, now) =>
     .get(learner, indiaDate(now)).n;
 
 // Queues one WhatsApp note for a verified (phone) learner and logs it.
-export function queueNote(learner, text, type, { kind = type, reason, unprompted = false, ref = null, now = Date.now(), ttl = day } = {}) {
+export function queueNote(learner, text, type, { kind = type, reason, unprompted = false, ref = null, cardId = null, now = Date.now(), ttl = day } = {}) {
   const phone = db.prepare('SELECT phone FROM enrollments WHERE learner=?').get(learner)?.phone;
   if (!phone) return false;
-  db.prepare('INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,?,?,?)').run(phone, text, type, now, now + ttl);
+  db.prepare('INSERT INTO outbound_notes(phone,payload,type,available,expires,challenge) VALUES(?,?,?,?,?,?)').run(phone, text, type, now, now + ttl,cardId);
   logOutbound(learner, kind, reason || kind, { unprompted, ref, now });
   return true;
 }
@@ -99,7 +99,7 @@ export const COPY = {
     hi: () => 'ब्राउज़र में Kiki से जुड़ने के लिए टैप कीजिए। यह निजी लिंक ' + lifetimeHi() + ' चलेगा। ' + link('call'),
   },
   noMinutes: {
-    en: () => 'Your free calls are used up — see your plan: ' + link('me', '#plans'),
+    en: () => 'I’m out of practice credits. Fancy another chat? Treat me to a coffee and pick your minutes here: ' + link('me', '#plans'),
     hi: () => 'आपकी फ़्री कॉल ख़त्म हो गई हैं — अपना प्लान देखिए: ' + link('me', '#plans'),
   },
   nudge: { en: 'Ready to practise? Say “call me now”, “later”, or “daily at 8 PM”.', hi: 'प्रैक्टिस के लिए तैयार? “call”, “बाद में” या “रोज़ शाम 8 बजे” लिखिए।' },
@@ -204,7 +204,7 @@ function candidates(j, user, now) {
   const calledSince = (t) => Boolean(db.prepare('SELECT 1 FROM calls WHERE user_id=? AND started_at>=?').get(user.id, new Date(t).toISOString()));
   const bank = allowance(user, now);
 
-  if (user.deadline_date === today && !sentBefore(user.id, 'deadline_warmup', today))
+  if (!bank.reason && user.deadline_date === today && !sentBefore(user.id, 'deadline_warmup', today))
     list.push({ kind: 'deadline_warmup', ref: today, dueAt: slot ?? atIndia(today, j.quiet_end || rules.quietEnd),
       text: lang === 'hi'
         ? 'आज बड़ा दिन है! ' + (goalWords.hi[user.goal_category] || goalWords.hi.personal) + ' से पहले एक छोटी वॉर्म-अप कॉल करें? “call” लिखिए।'
@@ -212,11 +212,11 @@ function candidates(j, user, now) {
 
   const ask = db.prepare(`SELECT id,sent_at FROM outbound_log WHERE learner=? AND india_day=? AND status='queued'
     AND kind IN ('requested_time','daily_checkin','deadline_warmup') ORDER BY id DESC LIMIT 1`).get(user.id, today);
-  if (ask && !calledSince(ask.sent_at) && !sentBefore(user.id, 'missed_call', String(ask.id)) && indiaDate(ask.sent_at + rules.missedCallAfterMs) === today)
+  if (!bank.reason && ask && !calledSince(ask.sent_at) && !sentBefore(user.id, 'missed_call', String(ask.id)) && indiaDate(ask.sent_at + rules.missedCallAfterMs) === today)
     list.push({ kind: 'missed_call', ref: String(ask.id), dueAt: ask.sent_at + rules.missedCallAfterMs,
       text: lang === 'hi' ? 'आज हमारी बात नहीं हो पाई। कोई बात नहीं — जब फ़्री हों, “call” लिखिए।' : 'We missed each other today. No problem — say “call” whenever you’re free.' });
 
-  if (slot && now < slot + rules.requestedWindowMs && !sentBefore(user.id, 'daily_checkin', today) && !calledSince(startOfDay))
+  if (!bank.reason && slot && now < slot + rules.requestedWindowMs && !sentBefore(user.id, 'daily_checkin', today) && !calledSince(startOfDay))
     list.push({ kind: 'daily_checkin', ref: today, dueAt: slot,
       text: bank.reason ? say(user, 'noMinutes')
         : lang === 'hi' ? 'आज की प्रैक्टिस के लिए तैयार? “call” लिखिए।'
@@ -240,7 +240,7 @@ function candidates(j, user, now) {
       list.push({ kind: 'unpaid_plan', ref: 'once', dueAt,
         text: lang === 'hi'
           ? 'रोज़ प्रैक्टिस जारी रखना चाहेंगे? प्लान ₹' + pricing.deadline.perDayInr + ' प्रति दिन से शुरू: ' + link('me', '#plans')
-          : 'Want to keep practising every day? Plans start at ₹' + pricing.deadline.perDayInr + ' a day: ' + link('me', '#plans') });
+          : 'I’m out of practice credits. Fancy another chat over a coffee? Plans start at ₹' + pricing.deadline.perDayInr + ' a day: ' + link('me', '#plans') });
   }
 
   if (plan && plan.kind === 'plan' && plan.ends_at > now && plan.ends_at - now <= rules.renewalBeforeMs &&
@@ -255,6 +255,23 @@ function candidates(j, user, now) {
           '। एक बार का भुगतान, अपने-आप कुछ रिन्यू नहीं होता: ' + link('me', '#plans')
         : 'Your Kiki plan ends on ' + shortDate(lastDay) + '. Want to keep going? ' + p.label + ': ' + p.days + ' days · ' + p.minutesPerDay +
           ' min a day · ₹' + p.priceInr + '. It’s a one-time payment, nothing renews by itself: ' + link('me', '#plans') });
+  }
+  if (!j.paused && !bank.reason) {
+    const dates=db.prepare('SELECT min(call_id) firstId,max(call_id) lastId FROM journey_cards WHERE user_id=?').get(user.id);
+    if(dates.firstId){
+      const firstDay=db.prepare('SELECT ended_at FROM calls WHERE id=?').get(dates.firstId).ended_at;
+      const week=Math.floor((Date.parse(today)-Date.parse(indiaDate(Date.parse(firstDay))))/(7*day));
+      if(week>0 && !sentBefore(user.id,'weekly_review',String(week))){
+        const recent=db.prepare('SELECT j.snapshot,c.ended_at FROM journey_cards j JOIN calls c ON c.id=j.call_id WHERE j.user_id=? AND c.ended_at>=? ORDER BY j.call_id').all(user.id,new Date(now-7*day).toISOString());
+        if(recent.length){
+          const before=db.prepare('SELECT snapshot FROM journey_cards WHERE user_id=? AND call_id<(SELECT min(j.call_id) FROM journey_cards j JOIN calls c ON c.id=j.call_id WHERE j.user_id=? AND c.ended_at>=?) ORDER BY call_id DESC LIMIT 1').get(user.id,user.id,new Date(now-7*day).toISOString());
+          const card=JSON.parse(recent.at(-1).snapshot);
+          const previous=before ? JSON.parse(before.snapshot) : null;
+          const gains=card.passed.filter(s=>previous?.theme!==card.theme || !previous.passed.includes(s));
+          list.push({kind:'weekly_review',ref:String(week),cardId:dates.lastId,dueAt:startOfDay,text:'Your week with Kiki · '+recent.length+' practice chat'+(recent.length===1?'':'s')+'. '+(gains.length?'Milestones passed: '+gains.join(', ')+'. ':'')+'Next stop: '+card.next+'. '+link('me')});
+        }
+      }
+    }
   }
   return list.sort((a, b) => rules.unpromptedPriority.indexOf(a.kind) - rules.unpromptedPriority.indexOf(b.kind));
 }
@@ -278,7 +295,7 @@ export function planUnprompted(now = Date.now()) {
         logOutbound(user.id, top.kind, gate.reason, { unprompted: true, ref: top.ref, status: 'skipped', now });
       continue;
     }
-    if (queueNote(user.id, top.text, top.kind === 'daily_checkin' ? 'prompt' : 'offer', { kind: top.kind, reason: 'priority:' + top.kind, unprompted: true, ref: top.ref, now }))
+    if (queueNote(user.id, top.text, top.kind === 'daily_checkin' ? 'prompt' : 'offer', { kind: top.kind, reason: 'priority:' + top.kind, unprompted: true, ref: top.ref, cardId:top.cardId??null, now }))
       sent.push({ learner: user.id, kind: top.kind });
   }
   return sent;

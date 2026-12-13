@@ -32,8 +32,10 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
     assert.equal((await post(pub.url+'/api/user',{id:learner})).status,401);
     assert.equal((await post(pub.url+'/internal/enrollment/claim')).status,404);
     assert.equal((await post(priv.url+'/internal/enrollment/claim')).status,403);
+    for (const adult of [false,null,undefined]) assert.equal((await post(pub.url+'/signup/start',{phone,consent:true,adult})).status,400);
+    assert.equal((await (await worker('claim')).json()).job,null);
     async function login() {
-      const response=await post(pub.url+'/signup/start',{phone,consent:true});
+      const response=await post(pub.url+'/signup/start',{phone,consent:true,adult:true});
       assert.equal(response.status,202);
       const {challenge}=await response.json();
       const {job}=await (await worker('claim',{sender:'15550109876'})).json();
@@ -83,7 +85,8 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
     const context=recall(learner,'pottery exhibition');
     assert.match(context,/studio/); assert.match(context,/Jaipur/); assert.doesNotMatch(context,/hidden/);
     assert.ok(db.prepare('SELECT count(*) n FROM context_jobs').get().n>=22);
-    users.deleteAll(learner);
+    const {deleteLearner}=await import('../services/learnerAccount.js');
+    deleteLearner(learner);
     assert.doesNotMatch(recall(learner,'pottery'),/studio/);
   } finally { await pub.close(); await priv.close(); db.close(); fs.rmSync(dir,{recursive:true,force:true}); }
 });

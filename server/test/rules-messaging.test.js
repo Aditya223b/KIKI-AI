@@ -116,6 +116,7 @@ test('paused or in quiet hours: nothing unprompted is sent; a time the learner a
 });
 
 test('two messages due the same day: only the higher-priority one is sent, and the day’s limit holds', () => {
+  process.env.KIKI_TRIAL_CALLS='2'; // Both offers must be eligible to test their ordering.
   // The deadline is today and the first call ended long ago with no plan bought, so the
   // deadline-day warm-up and the unpaid-plan reminder are both due.
   const id = learner('busy-day', { deadline: D });

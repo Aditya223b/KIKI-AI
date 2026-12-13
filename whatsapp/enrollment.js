@@ -29,6 +29,7 @@ export function deliverSignups(sock, resolveLearner) {
         if (!account?.exists) throw Error('Number unavailable');
         const learner = await resolveLearner(account.jid);
         let content = {text:job.payload};
+        if(job.image) content={image:Buffer.from(job.image,'base64'),caption:job.payload};
         if (job.type === 'code') {
           content = {text:`Your Kiki sign-in code is ${job.payload}. ${job.validMinutes ? `It expires in ${job.validMinutes} minutes.` : 'It expires soon.'} Only enter it on the Kiki page you opened.`};
         } else if (job.type === 'voice') {

@@ -46,9 +46,12 @@ export function createVad(mic, { silenceEndMs = 1200, onLevel } = {}) {
   let loudFrames = 0;
   let speaking = false;
   let heardSpeech = false;
+  let firstVoiceMs = null, lastVoiceMs = null;
   let silentSince = null;
 
   const state = {
+    get responseMs() { return firstVoiceMs; },
+    get speechMs() { return heardSpeech ? lastVoiceMs-firstVoiceMs : null; },
     get heardSpeech() {
       return heardSpeech;
     },
@@ -88,6 +91,8 @@ export function createVad(mic, { silenceEndMs = 1200, onLevel } = {}) {
       loudFrames += 1;
       if (loudFrames >= 3) {
         speaking = true; // 150 ms of sound = speech
+        firstVoiceMs ??= Math.round(t);
+        lastVoiceMs = Math.round(t);
         heardSpeech = true;
       }
       silentSince = null;

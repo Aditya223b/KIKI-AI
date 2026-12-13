@@ -10,7 +10,7 @@ RUN npm run build
 FROM node:20-slim AS app
 # better-sqlite3 falls back to compiling from source if no prebuilt binary matches
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 make g++ \
+ && apt-get install -y --no-install-recommends python3 make g++ fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./

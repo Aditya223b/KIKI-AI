@@ -1,6 +1,7 @@
 // The learner dashboard (/me): everything about one signed-in learner, in sections that are
 // built independently. A section that throws or times out comes back as { ok:false } and the
 // others are unaffected. Fields with no source are null; nothing is made up.
+import { lastCard,cardSvg } from './journeyCard.js';
 import { db } from '../db.js';
 import { allowance, topupWindow, leftSeconds, wholeMinutes } from './minutesBank.js';
 import { latestProgress, readPlan } from './mentorPlan.js';
@@ -26,8 +27,13 @@ function lastPaidPack(userId) {
 function status(user, now) {
   const bank = sources.allowance(user, now);
   const pack = bank.mode === 'paid' ? lastPaidPack(user.id) : null;
+  const journey=lastCard(user.id);
   const partner = user.source_code && db.prepare('SELECT code FROM partners WHERE code=?').get(user.source_code);
   return {
+    journey: journey ? {
+      image:'data:image/svg+xml;base64,'+Buffer.from(cardSvg(journey)).toString('base64'),
+      description:[journey.headline,journey.passed.length+' of '+journey.steps.length+' milestones',journey.win,'Next stop: '+journey.next].filter(Boolean).join('. ')
+    } : null,
     name: user.name || null,
     signedUpAt: user.adult_at || user.created_at || null,
     partnerCode: partner?.code || null,
@@ -74,6 +80,12 @@ async function plan(user, now) {
   if (!full) return null;
   const start = db.prepare('SELECT created_at FROM plans WHERE user_id=?').get(user.id).created_at;
   const today = Math.max(1, Math.round((Date.parse(indiaDate(now)) - Date.parse(indiaDate(Date.parse(start)))) / dayMs) + 1);
+  const card=lastCard(user.id);
+  if(card) return {
+    steps:card.steps.map(title=>({title,passed:card.passed.includes(title)})),
+    next:card.next,summary:user.goal_text,recommendedMinutes:full.plan.recommendedMinutes,
+    byDeadline:card.finish,planUrl:progress.planUrl
+  };
   const milestones = full.plan.milestones;
   const byWeek = new Map();
   for (const m of milestones) {

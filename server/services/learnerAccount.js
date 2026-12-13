@@ -81,6 +81,7 @@ export function exportLearner(id, memoryMap) {
       whatsapp: journey ? { dailyTime: journey.daily_time, quietStart: journey.quiet_start, quietEnd: journey.quiet_end, paused: Boolean(journey.paused) } : null,
     },
     memoryMap,
+    journeyCards: rows('journey_cards','SELECT snapshot FROM journey_cards WHERE user_id=? ORDER BY call_id',id).map(r=>JSON.parse(r.snapshot)),
     scores: rows('call_scores', 'SELECT call_id AS callId,fluency,grammar,vocabulary,pronunciation,confidence,win,new_phrase AS newPhrase,created_at AS at FROM call_scores WHERE user_id=? ORDER BY call_id', id),
     calls: rows(
       'calls',

@@ -196,6 +196,7 @@ function Plan({ p }) {
   if (!p) return <p>Your plan appears here after your first call with Kiki.</p>;
   return (
     <>
+      {p.steps && <><p><b>Next stop</b> · {p.next}</p><ol className="dash-weeks">{p.steps.map(step=><li key={step.title}>{step.title}{step.passed && <span className="dash-done" aria-label="Passed"> ✓</span>}</li>)}</ol></>}
       {p.todayMission && (
         <div className="dash-mission">
           <small>{p.todayMission.today ? 'Today’s mission' : 'Next mission · day ' + p.todayMission.day}</small>
@@ -205,7 +206,7 @@ function Plan({ p }) {
       {p.summary && <p>{p.summary}</p>}
       {p.recommendedMinutes && <p>Aim for {p.recommendedMinutes} minutes on each practice day.</p>}
       <ol className="dash-weeks">
-        {p.weeks.map((w) => (
+        {p.weeks?.map((w) => (
           <li key={w.week} className={w.current ? 'dash-current' : ''} aria-current={w.current ? 'step' : undefined}>
             <b>
               Week {w.week}
@@ -815,6 +816,7 @@ export default function Dashboard() {
           <SignedOut expired={expired} />
         ) : (
           <div className="dash-grid">
+            {d.status?.data?.journey && <img className="journey-card" src={d.status.data.journey.image} alt={d.status.data.journey.description}/>}
             <Header status={d.status} minutes={d.minutes} payments={d.payments} say={say} />
             {order.map((name) => sections[name])}
             <footer className="dash-card dash-wide dash-footer">

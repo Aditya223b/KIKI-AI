@@ -1,3 +1,4 @@
+import { saveJourneyCard, goalCommand, proposeGoal, pendingGoal } from './journeyCard.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { db, users, messages } from '../db.js';
 import { deadline, keywordGoal } from './goalInputs.js';
@@ -8,6 +9,7 @@ import { bankLimits } from './minutesBank.js';
 import { allowance, minutesLeft } from './minutesBank.js';
 import { link } from './callLink.js';
 import { readCommand, say, logOutbound, queueNote, planUnprompted, inQuietHours as quiet, indiaDate as dayOf } from './messaging.js';
+import { isSensitive } from './sensitive.js';
 import { rules } from './policy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
@@ -67,12 +69,21 @@ export function joinJourney(id) {
   if(added) db.prepare("UPDATE users SET comfort_language='English' WHERE id=?").run(id);
   return added;
 }
+export function welcomeAdult(id, adultAt) {
+  const user=users.get(id);
+  const stage=db.prepare('SELECT stage FROM wa_journey WHERE learner=?').get(id)?.stage;
+  if (!['age','goal','goal_after_date','deadline'].includes(stage)) return null;
+  db.prepare('UPDATE users SET adult_at=coalesce(adult_at,?) WHERE id=?').run(adultAt,id);
+  startPractice(id,user);
+  return 'Hey, I’m Kiki, your AI English buddy! How’s it going? Fancy a quick call? Say “call me now”, or tell me a time that works for you.';
+}
 function update(id, stage) {
   db.prepare('UPDATE wa_journey SET stage=? WHERE learner=?').run(stage,id);
 }
 // The call link (made when the message is sent), or the plan page when no minutes are left.
 function invitation(id, now) {
   const user = users.get(id);
+  if(allowance(user,now).reason==='daily_cap') return 'That’s our practice time for today. Let’s chat again tomorrow. '+link('me');
   return allowance(user, now).reason ? say(user, 'noMinutes') : say(user, 'invite');
 }
 export function redeem(key) {
@@ -120,6 +131,8 @@ function respond(j,text,now) {
   if (j.paused) db.prepare('UPDATE wa_journey SET paused=0 WHERE learner=?').run(id);
   if (command?.type==='human') return say(user,'human');
   if(j.stage==='underage') return adultsOnly;
+  const goalReply=j.stage==='ready' && goalCommand(user,text);
+  if(goalReply) return goalReply;
   const selected=requestedLanguage(text);
   const lang=selected || user.comfort_language || 'English';
   if(selected) {
@@ -190,6 +203,7 @@ function respond(j,text,now) {
   }
   if (command?.type==='time') {
     const ask=command.ask;
+    if(allowance(user,now).reason) return invitation(id,now);
     if(!ask) return say(user,'askTime');
     const quietStart=j.quiet_start||QUIET_START, quietEnd=j.quiet_end||QUIET_END;
     if(ask.daily && inQuietHours(ask.clock,quietStart,quietEnd)) return say(user,'dailyQuiet',quietStart,quietEnd);
@@ -204,6 +218,7 @@ function respond(j,text,now) {
     return say(user,'later');
   }
   if (declines) return say(user,'later');
+  if (allowance(user,now).reason) return invitation(id,now);
   if (command?.type==='now') return invitation(id,now);
   return say(user,'nudge');
 }
@@ -224,7 +239,7 @@ let lastPlan=0;
 export function queueDue(now) {
   const rows=db.prepare(`SELECT j.* FROM wa_journey j JOIN enrollments e ON e.learner=j.learner WHERE j.is_requested=1 AND j.next_at<=? LIMIT 25`).all(now);
   for(const j of rows) {
-    if(now-j.next_at<rules.requestedWindowMs)
+    if(now-j.next_at<rules.requestedWindowMs && !allowance(users.get(j.learner),now).reason)
       queueNote(j.learner,invitation(j.learner,now),'prompt',{kind:'requested_time',reason:'learner_asked',now,ttl:rules.requestedWindowMs});
     db.prepare('UPDATE wa_journey SET next_at=NULL,is_requested=0 WHERE learner=?').run(j.learner);
   }
@@ -234,22 +249,28 @@ export function queueDue(now) {
 export function queuePracticeRecap(user, call, recap, seconds) {
   if(user.mentor_step!==6) return;
   const j=db.prepare("SELECT e.phone FROM enrollments e JOIN wa_journey j ON j.learner=e.learner WHERE e.learner=? AND j.stage='ready'").get(user.id);
-  if(!j || messages.listCall(call.id,1000).some(m=>m.meta?.special==='crisis')) return;
+  if(!j || !recap || messages.listCall(call.id,1000).some(m=>m.meta?.special==='crisis')) return;
   db.prepare('INSERT OR IGNORE INTO plans(user_id,page_token,created_at) VALUES(?,?,?)').run(user.id,randomBytes(24).toString('hex'),call.started_at);
   const bank=allowance(user);
   const left=minutesLeft(user).minutes; // the same number as the call page and /me
-  const lines=['Practice complete · '+Math.floor(seconds/60)+'m '+seconds%60+'s.'];
-  if(recap?.phrases?.[0]) lines.push('You practised: “'+recap.phrases[0]+'”.');
-  if(recap?.newWords?.[0]) lines.push('New phrase: '+recap.newWords[0]+'.');
+  const lines=['Practice complete · '+Math.floor(seconds/60)+'m '+seconds%60+'s.',left+' practice minutes left.'];
+  if(recap?.phrases?.[0] && !isSensitive(recap.phrases[0])) lines.push('You practised: “'+recap.phrases[0]+'”.');
+  if(recap?.newWords?.[0] && !isSensitive(recap.newWords[0])) lines.push('New phrase: '+recap.newWords[0]+'.');
   const trialOver=bank.mode==='trial' && (bank.reason==='trial_used' || bank.reason==='trial_expired');
   if(trialOver) {
     // This is the one trial-ended message: it links straight to the plan card.
-    lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+link('me','#plans'));
+    lines.push('That was our first chat! Here’s your dashboard. I’m out of practice credits. Treat me to a coffee when you’d like another chat: '+link('me'));
     db.prepare('UPDATE wa_journey SET trial_notice=1 WHERE learner=?').run(user.id);
-  } else lines.push(left+' practice minutes left.','Your dashboard (scores, plan, minutes): '+link('me'));
-  lines.push('Want a daily invitation? Reply with a time, like “daily at 8 PM”.');
+  } else lines.push('Your dashboard (scores, plan, minutes): '+link('me'));
+  if(!bank.reason) lines.push('Want a daily invitation? Reply with a time, like “daily at 8 PM”.');
   // A recap answers the learner's own call: logged, never counted as unprompted.
-  queueNote(user.id,lines.join('\n'),'recap',{reason:'after_call'});
+  const changed=messages.listCall(call.id,1000).map(r=>r.meta?.journey?.newGoal).filter(Boolean).at(-1);
+  if(changed) proposeGoal(user,changed);
+  if(pendingGoal(user.id)) lines.push('You mentioned a different goal. Reply “confirm goal” to switch, or “keep my goal”.');
+  const card=saveJourneyCard(users.get(user.id),call);
+  const caption={Hindi:'आज की बातचीत का आपका सफ़र',Tamil:'இன்றைய உரையாடலில் உங்கள் முன்னேற்றம்',Telugu:'ఈ రోజు సంభాషణలో మీ పురోగతి'}[user.comfort_language];
+  if(caption) lines.unshift(caption);
+  queueNote(user.id,lines.join('\n'),'recap',{reason:'after_call',cardId:card?String(call.id):null});
 }
 
 // Call settings for the dashboard, or null if this learner has no WhatsApp reminders.

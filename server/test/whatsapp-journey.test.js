@@ -24,14 +24,16 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
   const id='mentor-one';
   const reply=async text=>(await worker('reply',{id,text,voice:true})).line;
   try {
-    const signup=await (await post('/signup/start',{phone:'+15550101234',consent:true,src:'NIT2026'})).json();
+    const signup=await (await post('/signup/start',{phone:'+15550101234',consent:true,adult:true,src:'NIT2026'})).json();
     const {job}=await worker('claim');
     await worker('delivered',{...job,learner:id});
     assert.equal((await post('/signup/verify',{challenge:signup.challenge,code:job.payload})).status,200);
     // A returning learner may also be registered in the older follow-up outbox.
     db.prepare('INSERT INTO wa_learners VALUES(?,?)').run(id,Date.now());
     const welcome=(await worker('claim')).job;
-    assert.match(welcome.payload,/18/);
+    assert.doesNotMatch(welcome.payload,/18/);
+    assert.match(welcome.payload,/call me now/);
+    assert.ok(users.get(id).adult_at);
     await worker('delivered',{...welcome,learner:id});
     assert.equal(users.get(id).source_code,'NIT2026');
     for (const [other,answer] of [['minor','I am 16'],['mixed','हाँ']]) {
@@ -87,10 +89,6 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
       assert.match(result,/link:call/);
       assert.equal(users.get(impatient).mentor_step,6);
     }
-    assert.match(await reply('I am 24'),/voice note/);
-    assert.match(await reply('I have a job interview on Friday'),/five-minute browser call/);
-    assert.equal(users.get(id).goal_category,'job');
-    assert.ok(users.get(id).deadline_date);
     assert.doesNotMatch(await reply('later'),/https/);
     const link=await reply('call me now');
     const key=link.split('#join=')[1];
@@ -104,7 +102,7 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     const call=await (await post('/mentor-api/call/start',{userId:'other'},{cookie})).json();
     assert.ok(call.callId);
     assert.equal(call.stage,'onboarding');
-    assert.match(call.kiki.text,/actually use/);
+    assert.match(call.kiki.text,/What do you do/);
     assert.equal(call.maxCallSeconds,300);
     const stt=url+'/mentor-api/call/'+call.callId+'/transcribe';
     const clip={method:'POST',headers:{'content-type':'audio/mp4'},body:Buffer.from('fixture')};
@@ -116,31 +114,35 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     const detail=await onboardTurn('I work in a school',0);
     assert.equal(detail.stage,'onboarding');
     assert.deepEqual(await onboardTurn('I work in a school',0),detail);
-    assert.match(detail.text,/felt tricky/);
-    assert.match((await onboardTurn('I lose track of my point',1)).text,/how much time/i);
-    assert.equal((await onboardTurn('ten minutes',2)).stage,'think');
+    assert.match(detail.text,/English to help/);
+    assert.match((await onboardTurn('I have a job interview',1)).text,/milestone/i);
+    assert.match((await onboardTurn('no deadline',2)).text,/days a week/i);
+    assert.equal((await onboardTurn('Three days a week',3)).stage,'think');
     const savedProfile=JSON.parse(users.get(id).call_profile);
     assert.equal(savedProfile.situation,'I work in a school');
-    assert.equal(savedProfile.difficulty,'I lose track of my point');
-    assert.equal(users.get(id).preferred_minutes,10);
+    assert.equal(savedProfile.cadence,'Three days a week');
+    assert.equal(users.get(id).preferred_minutes,5);
     for(let i=0;i<2;i++) assert.equal((await post('/mentor-api/call/end',{callId:call.callId},{cookie})).status,200);
     assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,409);
     const recap=(await worker('claim')).job;
     assert.equal(recap.type,'recap');
+    assert.equal(Buffer.from(recap.image,'base64').readUInt32BE(16),1080);
     assert.equal((await worker('outbox/claim')).job,null);
-    assert.match(recap.payload,/practice minutes left/);
+    assert.match(recap.payload,/out of practice credits/);
     // The recap links to the dashboard with a signed token that signs a fresh browser in.
-    const wa=recap.payload.match(/https:\/\/practice\.example\/me\?wa=(\S+)/)[1];
+    const wa=recap.payload.match(/https:\/\/practice\.example\/me\?wa=([^\s#]+)/)[1];
     const linked=await post('/mentor-api/link',{token:wa});
     assert.equal(linked.status,200);
     assert.equal((await linked.json()).user.id,id);
     const plan=db.prepare('SELECT page_token FROM plans WHERE user_id=?').get(id).page_token;
     const data=await (await fetch(url+'/mentor-api/plans/'+plan,{headers:{cookie}})).json();
     assert.equal(data.calls,1);
-    assert.equal(data.goal,session.user.goal_text);
-    await worker('delivered',{...recap,learner:id});
+    assert.equal(data.goal,'I have a job interview');
+    await worker('delivered',{id:recap.id,lease:recap.lease,learner:id});
     assert.equal((await worker('claim')).job,null);
     // Tomorrow (India time): the learner has not practised yet that day.
+    assert.match(await reply('call me'),/coffee/);
+    process.env.KIKI_TRIAL_CALLS='2'; // Exercise reminders with an eligible balance.
     const tomorrow=new Date(Date.now()+19800000+86400000).toISOString().slice(0,10);
     const at=clock=>Date.parse(tomorrow+'T'+clock+':00+05:30');
     const now=at('08:00');

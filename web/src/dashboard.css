@@ -494,3 +494,5 @@
 .learning-plan .dash-minutes dt {
   color: #5d5873;
 }
+
+.journey-card { grid-column:1/-1; width:min(100%, 27rem); height:auto; justify-self:center; border-radius:1rem; }

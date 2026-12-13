@@ -216,18 +216,12 @@ test('after each call the progress card, plan link and payment link arrive on Wh
   await call();
   const first = await drain();
   assert.match(first, /📊/);
-  assert.match(first, /1 call\(s\) left/);
+  assert.match(first, /0 call\(s\) left/);
   assert.match(first, /📊 Your dashboard .*\/me\?wa=/);
-  assert.match(first, /\/u\/[a-f0-9]{48}\/pay\?wa=/);
-  assert.match(first, /Tap to talk to me 📞 .*\/call\?wa=/);
-  // The plan and payment links sign in the same learner on a fresh phone.
+  assert.match(first, /keep practising: .*\/me\?wa=[\w.-]+#plans/);
+  assert.doesNotMatch(first, /\/call\?wa=/);
   const fresh = browser();
-  assert.equal((await fresh('/mentor-api/link', { token: tokenIn(/\/pay\?wa=[\w.-]+/.exec(first)[0]) }))[0], 200);
-  // The second call uses up the free trial: no call link, the dashboard's plan card instead.
-  await call();
-  const second = await drain();
-  assert.match(second, /keep practising: .*\/me\?wa=[\w.-]+#plans/);
-  assert.doesNotMatch(second, /\/call\?wa=/);
+  assert.equal((await fresh('/mentor-api/link', { token: tokenIn(first) }))[0], 200);
   const ask = texts(await say(post, id, 'call'));
   assert.match(ask, /\/pay\?wa=/);
   assert.doesNotMatch(ask, /\/call\?wa=/);

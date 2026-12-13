@@ -54,7 +54,7 @@ function freezeAt(t, ms) {
 // Requests a code for phone and has the worker deliver it; returns { challenge, code }.
 async function codeFor(phone, learner) {
   db.prepare('DELETE FROM outbound_notes').run();
-  const started = await post(pub.url + '/signup/start', { phone, consent: true });
+  const started = await post(pub.url + '/signup/start', { phone, consent: true, adult: true });
   assert.equal(started.status, 202);
   const { challenge } = await started.json();
   const { job } = await (await worker('claim')).json();
@@ -80,9 +80,9 @@ test('sign-in codes: 6 digits stored hashed, 3 wrong codes lock the phone for 15
   const fourth = await verify(code);
   assert.equal(fourth.status, 429, 'locked: even the right code is refused');
   assert.match((await fourth.json()).error, /15 minutes/);
-  assert.equal((await post(pub.url + '/signup/start', { phone, consent: true })).status, 429, 'no new code while locked');
+  assert.equal((await post(pub.url + '/signup/start', { phone, consent: true, adult: true })).status, 429, 'no new code while locked');
   clock = t0 + rules.otpLockMs - 1000;
-  assert.equal((await post(pub.url + '/signup/start', { phone, consent: true })).status, 429, 'still locked at 14:59');
+  assert.equal((await post(pub.url + '/signup/start', { phone, consent: true, adult: true })).status, 429, 'still locked at 14:59');
   clock = t0 + rules.otpLockMs + 1000;
   const again = await codeFor(phone, 'otp-learner');
   const ok = await post(pub.url + '/signup/verify', again);
@@ -97,7 +97,7 @@ test('sign-in codes expire after 5 minutes; an undelivered code gets the same an
   clock = t0 + rules.otpValidMs + 1000;
   assert.equal((await post(pub.url + '/signup/verify', late)).status, 401);
   // A number with no WhatsApp never gets the code delivered: same 401 as a wrong code.
-  const started = await post(pub.url + '/signup/start', { phone: '+919800001003', consent: true });
+  const started = await post(pub.url + '/signup/start', { phone: '+919800001003', consent: true, adult: true });
   const { challenge } = await started.json();
   const res = await post(pub.url + '/signup/verify', { challenge, code: '123456' });
   assert.equal(res.status, 401);
@@ -107,10 +107,10 @@ test('sign-in codes expire after 5 minutes; an undelivered code gets the same an
 test('sign-in codes: at most 3 per phone and 10 per IP an hour', async (t) => {
   freezeAt(t, Date.parse('2026-12-14T10:00:00Z'));
   db.prepare('DELETE FROM outbound_notes').run();
-  for (let i = 0; i < 3; i++) assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002000', consent: true })).status, 202);
-  assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002000', consent: true })).status, 429);
-  for (let i = 1; i <= 7; i++) assert.equal((await post(pub.url + '/signup/start', { phone: '+91980000200' + i, consent: true })).status, 202);
-  assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002099', consent: true })).status, 429, 'the 11th request from one IP');
+  for (let i = 0; i < 3; i++) assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002000', consent: true, adult: true })).status, 202);
+  assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002000', consent: true, adult: true })).status, 429);
+  for (let i = 1; i <= 7; i++) assert.equal((await post(pub.url + '/signup/start', { phone: '+91980000200' + i, consent: true, adult: true })).status, 202);
+  assert.equal((await post(pub.url + '/signup/start', { phone: '+919800002099', consent: true, adult: true })).status, 429, 'the 11th request from one IP');
   db.prepare('DELETE FROM outbound_notes').run();
 });
 

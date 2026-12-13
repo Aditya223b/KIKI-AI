@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
 import { localLine, callLines } from './mentorI18n.js';
+import { journeyTarget } from './journeyCard.js';
 import { coachReply, dailyFocus } from './conversationCoach.js';
 import { dailyLimitReached } from './usage.js';
 import { readCallProfile, onboardingPrompt, onboardingAnswer, saveCallProfile } from './callOnboarding.js';
@@ -163,7 +164,7 @@ export const startExercise = db.transaction((user) => {
     const fromWhatsApp = db.prepare('SELECT 1 FROM wa_journey WHERE learner=?').get(user.id);
     const profile = fromWhatsApp && readCallProfile(user);
     const onboarding = profile && onboardingPrompt(profile,user.comfort_language);
-    const text = disclosure + reminder +
+    const text = onboarding ? disclosure + onboarding : disclosure + reminder +
       line(
         user,
         `We have ${timeEn}. You can start in your own language.`,
@@ -318,7 +319,7 @@ export async function exerciseTurn(user, call, input) {
       text: s.text,
       kikiMessageId: s.messageId,
       stage: s.stage,
-      exerciseVersion: r.version,
+      exerciseVersion: r.version, maxCallSeconds:r.seconds,
       recasts: [],
       unlocked: [],
       suggestion: s.suggestion,
@@ -410,7 +411,7 @@ export async function exerciseTurn(user, call, input) {
     const history = messages.listCall(call.id, 10).map(({ role, text }) => ({ role, text }));
     let coached;
     try {
-      coached = await coachReply({ focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
+      coached = await coachReply({ target:journeyTarget(user,call.id), focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
         deadline: user.deadline_date, comfort: user.comfort_language, dial: user.dial,
         remembered: memoryContext(user.id).slice(0, 4).map(item => item.text) });
     } catch { console.warn('Adaptive call reply unavailable'); }
@@ -425,6 +426,7 @@ export async function exerciseTurn(user, call, input) {
       state.expression = null;
     }
     state.expression ||= coached?.introduced || null;
+    if(coached?.journey && !input.typed) meta.journey=coached.journey;
     meta.coaching = { aim: focus.aim, evidence: input.typed ? null : coached?.evidence || null };
   } else if (/oxymoron|palindrome/i.test(spoken) && /mean|backward|backword|reverse|difference|मतलब/i.test(spoken)) {
     state.text = tell('A palindrome reads the same backwards, like “level”. An oxymoron puts opposite ideas together, like “deafening silence”.',
@@ -508,7 +510,13 @@ export async function exerciseTurn(user, call, input) {
     if (expired() || calls.get(call.id).ended_at) return terminal();
     const latest = rowFor(call.id);
     if (latest.version !== row.version) return snapshot(latest);
-    if(profileUpdate) saveCallProfile(user.id,profileUpdate);
+    if(profileUpdate) {
+      saveCallProfile(user.id,profileUpdate);
+      if(!profileUpdate.next) {
+        const limit=Math.min(row.seconds,Math.ceil((Date.now()-Date.parse(call.started_at))/1000)+150);
+        db.prepare('UPDATE mentor_calls SET seconds=? WHERE call_id=?').run(limit,call.id);
+      }
+    }
     const unlocked = [];
     if (credit && !words.get(user.id, credit)) {
       words.insert(user.id, credit, 'English', 'can_say', 1);
@@ -525,7 +533,8 @@ export async function exerciseTurn(user, call, input) {
       });
     // A crisis turn's words are never stored: only that it happened (safety log, no text).
     if (spoken && !crisis)
-      log('user', spoken, { confidence: input.sttConfidence ?? null });
+      log('user', spoken, { confidence: input.sttConfidence ?? null,typed:!!input.typed,
+        ...Object.fromEntries(['responseMs','speechMs'].filter(k=>!input.typed && Number.isInteger(input[k]) && input[k]>=0 && input[k]<=35000).map(k=>[k,input[k]])) });
     const msg = log('kiki', state.text, {
       ...meta,
       unlocked,

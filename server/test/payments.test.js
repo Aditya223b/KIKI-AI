@@ -193,7 +193,7 @@ test('WhatsApp offers: one unpaid-plan reminder and one renewal reminder, inside
   queueOffers(noon + day);
   assert.deepEqual(offers(fresh.phone), []);
   assert.equal(offers(ended.phone).length, 1);
-  assert.match(offers(ended.phone)[0], /keep practising every day\? Plans start at ₹15 a day: \{\{link:me#plans\}\}$/);
+  assert.match(offers(ended.phone)[0], /Fancy another chat over a coffee\? Plans start at ₹15 a day: \{\{link:me#plans\}\}$/);
 
   // A plan ending in under 2 days gets one reminder quoting the 30-day plan (its deadline is
   // within the plan), and none on later days.
