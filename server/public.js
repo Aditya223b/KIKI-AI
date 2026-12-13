@@ -39,7 +39,7 @@ export function landingServer(app) {
   site.get('/mentor-qr.png',(_req,res)=>res.sendFile(path.join(config.webDist,'mentor-qr.png')));
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
   site.get('/kiki-intro.mp4',(req,res)=>res.sendFile(path.join(config.webDist,'kiki-intro.mp4'),err=>err && !res.headersSent && res.sendStatus(404)));
-  site.get(['/','/practice','/call','/partner/:code','/u/:token','/u/:token/pay'],(req,res)=>{
+  site.get(['/','/practice','/call','/me','/policies','/partner/:code','/u/:token','/u/:token/pay'],(req,res)=>{
 
     res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(config.webDist,'index.html'),'utf8')
       .replace('<head>', '<head><meta name="kiki-site" content="learners">'));
