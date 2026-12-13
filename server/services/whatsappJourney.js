@@ -22,6 +22,7 @@ export const QUIET_START = rules.quietStart, QUIET_END = rules.quietEnd;
   const cols = new Set(db.prepare('PRAGMA table_info(wa_journey)').all().map(c => c.name));
   if (!cols.has('quiet_start')) db.exec(`ALTER TABLE wa_journey ADD COLUMN quiet_start TEXT DEFAULT '${QUIET_START}'`);
   if (!cols.has('quiet_end')) db.exec(`ALTER TABLE wa_journey ADD COLUMN quiet_end TEXT DEFAULT '${QUIET_END}'`);
+  if (!cols.has('call_pending')) db.exec('ALTER TABLE wa_journey ADD COLUMN call_pending INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('paused')) db.exec('ALTER TABLE wa_journey ADD COLUMN paused INTEGER NOT NULL DEFAULT 0');
   // One renewal reminder per plan end ("planId:endsAt"), and one trial-ended message.
   if (!cols.has('renewal_for')) db.exec('ALTER TABLE wa_journey ADD COLUMN renewal_for TEXT');
@@ -36,12 +37,12 @@ const adultsOnly = 'Thank you for telling me. Kiki is only for adults aged '+AGE
 const firstCallMinutes = () => bankLimits().trialMinutes;
 const minuteWords = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
 const minuteWordsHi = ['शून्य','एक','दो','तीन','चार','पाँच','छह','सात','आठ','नौ','दस'];
-const goalPrompt = 'Why would you like to feel more confident speaking English? Tell me in a voice note.';
+const goalPrompt = 'What brought you here today? Send me a voice note, or say “call me” and we can talk it through.';
 const goalQuestions = {
   English: goalPrompt,
-  Hindi: 'एक छोटा वॉइस नोट भेजिए। आप किस मौके पर अंग्रेज़ी बोलने में ज़्यादा आत्मविश्वास चाहते हैं?',
-  Tamil: 'எந்தச் சூழலில் ஆங்கிலம் பேசத் தன்னம்பிக்கை வேண்டும்? ஒரு குரல் செய்தியில் சொல்லுங்கள்.',
-  Telugu: 'ఎలాంటి సందర్భంలో ఇంగ్లీష్ మరింత ధైర్యంగా మాట్లాడాలనుకుంటున్నారు? వాయిస్ నోట్ పంపండి.',
+  Hindi: 'एक छोटा वॉइस नोट भेजिए। आज आप किस बारे में बात करना चाहेंगे?',
+  Tamil: 'இன்று எதைப் பற்றிப் பேச விரும்புகிறீர்கள்? ஒரு குரல் செய்தியில் சொல்லுங்கள்.',
+  Telugu: 'ఈ రోజు మీరు ఏ విషయం గురించి మాట్లాడాలనుకుంటున్నారు? వాయిస్ నోట్ పంపండి.',
 };
 const deadlineQuestions = {
   English: 'Is there a date you’re getting ready for? You can say Friday, in two weeks, or no deadline.',
@@ -92,7 +93,7 @@ function targetDate(text, now) {
 }
 function startPractice(id, when) {
   db.prepare(`UPDATE users SET deadline_date=?,plan_length_days=?,target_lang='English',
-    preferred_minutes=5,mentor_step=6,onboarding_step='ready',onboarded=1,start_dial=coalesce(start_dial,dial)
+    mother_tongue=coalesce(mother_tongue,comfort_language,'English'),preferred_minutes=5,mentor_step=6,onboarding_step='ready',onboarded=1,start_dial=coalesce(start_dial,dial)
     WHERE id=?`).run(when.deadline_date,when.plan_length_days,id);
   update(id,'ready');
   const lang=users.get(id).comfort_language;
@@ -128,6 +129,17 @@ function respond(j,text,now) {
     if(j.stage==='ready') return lang==='English' ? offer() : say({...user,comfort_language:lang},'nudge');
     return goalQuestions[lang];
   }
+  // A plain “yes” only answers the current question. An explicit request can interrupt it.
+  const explicitCall = /\b(?:call me|call now|call please|let[’']?s (?:talk|call)|(?:can|could|shall) we (?:talk|call)|(?:start|join|have) (?:a |the )?(?:browser )?call)\b|^call[.!? ]*$|कॉल करो/i.test(text);
+  const declines = /\b(?:not now|later|do not call|don[’']t (?:want (?:a |to )?)?call|no call)\b/i.test(text);
+  const wantsCall = explicitCall && !declines && command?.type!=='time';
+  if(declines && j.call_pending) db.prepare('UPDATE wa_journey SET call_pending=0 WHERE learner=?').run(id);
+  const enterCall = () => {
+    if(j.stage!=='ready') startPractice(id,user);
+    db.prepare('UPDATE wa_journey SET call_pending=0 WHERE learner=?').run(id);
+    return invitation(id,now);
+  };
+  if(j.stage!=='age' && wantsCall) return enterCall();
   if(j.stage==='age') {
     // Read the age declaration separately from the learner's reason for practising.
     const declaration=text.normalize('NFKC').replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
@@ -138,8 +150,13 @@ function respond(j,text,now) {
       update(id,'underage'); return adultsOnly;
     }
     const yes=new RegExp('^(?:yes|yeah|yep|haan)\\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i\'m) an adult\\b|^'+AGE+'\\+$','i');
-    if (!(age>=AGE) && !yes.test(declaration)) return intro;
+    if (!(age>=AGE) && !yes.test(declaration)) {
+      if(wantsCall) db.prepare('UPDATE wa_journey SET call_pending=1 WHERE learner=?').run(id);
+      return wantsCall || (j.call_pending && !declines)
+        ? 'Yes, we can talk. Before I send your browser-call link, are you '+AGE+' or older?' : intro;
+    }
     db.prepare('UPDATE users SET adult_at=? WHERE id=?').run(new Date(now).toISOString(),id);
+    if(wantsCall || (j.call_pending && !declines)) return enterCall();
     update(id,'goal');
     // A voice note can answer several questions in one breath.
     const clauses=text.split(/(?:[,;.!?।]+|\s+and\s+(?=I\b))\s*/i);
@@ -186,6 +203,7 @@ function respond(j,text,now) {
     db.prepare('UPDATE wa_journey SET next_at=NULL,is_requested=0 WHERE learner=?').run(id);
     return say(user,'later');
   }
+  if (declines) return say(user,'later');
   if (command?.type==='now') return invitation(id,now);
   return say(user,'nudge');
 }

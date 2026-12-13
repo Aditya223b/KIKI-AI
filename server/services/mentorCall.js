@@ -166,7 +166,7 @@ export const startExercise = db.transaction((user) => {
         callLines.start(callLines.time(seconds)),
       ) +
       ' ' +
-      mission.prompt;
+      (!user.goal_text && !previous && user.comfort_language==='English' ? 'What would you like to talk through today?' : mission.prompt);
     const first = messages.add({
       userId: user.id,
       callId: call.id,

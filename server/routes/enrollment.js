@@ -122,7 +122,7 @@ enrollment.post('/verify', (req,res) => {
     const greeting=stage==='age' ? intro : stage==='underage' ? 'Kiki practice is for adults aged 18 and over.'
       : stage==='ready' ? 'Welcome back! Say “call” when you’re ready to practise with me.'
       : stage==='deadline' ? 'Welcome back! Is there a date you’re getting ready for? Send me a voice note, or say “no deadline”.'
-      : 'Welcome back! Send me a voice note about why you want to feel more confident speaking English.';
+      : 'Welcome back! Send me a voice note about what brought you here, or say “call me”.';
     const pending=db.prepare("SELECT 1 FROM outbound_notes WHERE phone=? AND type='voice' AND expires>?").get(attempt.phone,now);
     if (!pending) {
       enqueue.run(attempt.phone,greeting,'voice',challenge,now,now+86400000);

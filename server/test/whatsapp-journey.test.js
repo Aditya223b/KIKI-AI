@@ -63,7 +63,7 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(users.get('one-note').deadline_date,'2026-12-18');
     assert.equal(users.get('one-note').goal_category,'job');
     note('deadline-first','yes');
-    assert.match(note('deadline-first','Friday'),/why would you/i);
+    assert.match(note('deadline-first','Friday'),/what brought you/i);
     assert.ok(!users.get('deadline-first').goal_text);
     assert.match(note('deadline-first','I freeze in interviews'),/five-minute browser call/);
     assert.equal(users.get('deadline-first').deadline_date,'2026-12-18');
@@ -74,7 +74,19 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(users.get('no-deadline').deadline_date,null);
     assert.match(note('ambiguous-age','I am not confident in English'),/18 or older/);
     assert.ok(!users.get('ambiguous-age').adult_at);
-    assert.match(await reply('call now'),/18/);
+    for(const stage of ['age','goal','deadline']) {
+      const impatient='request-at-'+stage;
+      users.create(impatient);joinJourney(impatient);
+      if(stage!=='age') note(impatient,'I am 24');
+      if(stage==='deadline') note(impatient,'I manage deliveries');
+      let result=note(impatient,'Call me, call me.');
+      if(stage==='age') {
+        assert.match(result,/before I send your browser-call link, are you 18/i);
+        result=note(impatient,'Yes.');
+      }
+      assert.match(result,/link:call/);
+      assert.equal(users.get(impatient).mentor_step,6);
+    }
     assert.match(await reply('I am 24'),/voice note/);
     assert.match(await reply('I have a job interview on Friday'),/five-minute browser call/);
     assert.equal(users.get(id).goal_category,'job');
