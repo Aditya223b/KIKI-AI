@@ -43,7 +43,8 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
         assert.match(result,/adults/);
         assert.match(journeyReply(other,'call me',true),/adults/);
       } else {
-        assert.match(result,/वॉइस नोट/);
+        assert.match(result,/voice note/i);
+        assert.match(journeyReply(other,"Please speak Hindi",true),/वॉइस नोट/);
         assert.match(journeyReply(other,'मुझे नौकरी के लिए अंग्रेज़ी चाहिए',true),/किस दिन/);
         assert.match(journeyReply(other,'कोई तारीख तय नहीं',true),/पाँच मिनट/);
         assert.equal(users.get(other).deadline_date,null);
@@ -62,13 +63,14 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(users.get('one-note').deadline_date,'2026-12-18');
     assert.equal(users.get('one-note').goal_category,'job');
     note('deadline-first','yes');
-    assert.match(note('deadline-first','Friday'),/why would you/);
+    assert.match(note('deadline-first','Friday'),/why would you/i);
     assert.ok(!users.get('deadline-first').goal_text);
     assert.match(note('deadline-first','I freeze in interviews'),/five-minute browser call/);
     assert.equal(users.get('deadline-first').deadline_date,'2026-12-18');
     note('no-deadline','yes');
     assert.match(note('no-deadline','I am not fluent and I feel nervous'),/take it slowly/);
-    assert.match(note('no-deadline','no deadline'),/five-minute browser call/);
+    assert.match(note('no-deadline','कोई तारीख तय नहीं'),/five-minute browser call/);
+    assert.equal(users.get('no-deadline').comfort_language,'English');
     assert.equal(users.get('no-deadline').deadline_date,null);
     assert.match(note('ambiguous-age','I am not confident in English'),/18 or older/);
     assert.ok(!users.get('ambiguous-age').adult_at);

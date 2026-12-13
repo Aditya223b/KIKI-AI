@@ -120,11 +120,11 @@ const SOFT = {
   },
   English: {
     romance: 'I’m an AI practice partner, so let’s keep it friendly. Tell me about your day!',
-    politics: 'Ah, politics! That is one topic I skip. Achha, tell me, what did you do today?',
-    religion: 'Religion is so personal, I don’t talk about it. Chalo, tell me about your day!',
-    heavy: 'Hmm, I skip that topic. Let’s talk about something lighter, aaj kya khaaya?',
-    advice: 'An expert is the best person to ask about that, I can’t give advice. Chalo, tell me about your day!',
-    again: 'Arre, again! I really don’t talk about that. Achha, what was the best part of your day?',
+    politics: 'Ah, politics! That is one topic I skip. Tell me, what did you do today?',
+    religion: 'Religion is so personal, I don’t talk about it. Tell me about your day!',
+    heavy: 'Hmm, I skip that topic. Let’s talk about something lighter, what did you eat today?',
+    advice: 'An expert is the best person to ask about that, I can’t give advice. Tell me about your day!',
+    again: 'I really don’t talk about that. What was the best part of your day?',
   },
   Tamil: {
     romance: 'Naan oru AI practice partner, friendly-aa pesalaam. Chalo, aaj kya kiya?',

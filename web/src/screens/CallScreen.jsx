@@ -13,7 +13,7 @@ import { transcribeTurn } from '../voice/serverStt.js';
 import { localize } from '../mentorI18n.js';
 
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
-const TIME_UP_LINE = "Time's up for today! Kal phir baat karte hain. Bye!";
+const TIME_UP_LINE = "Time's up for today! Let’s talk again soon. Bye!";
 const SILENCE_PROMPT_MS = 6000; // plan: no speech for 6 s → "take your time"; 12 s → easier question
 const FILLER_AFTER_MS = 1600; // Kiki says "Achha…" if the AI takes longer than this
 
@@ -21,7 +21,7 @@ const FILLER_AFTER_MS = 1600; // Kiki says "Achha…" if the AI takes longer tha
 const CALL_LINES = {
   Hindi: { takeYourTime: 'Koi baat nahi, take your time.', fillers: ['Achha…', 'Hmm, achha…'] },
   Tamil: { takeYourTime: 'Paravaillai, aaram se sollunga.', fillers: ['Seri…', 'Mm, seri…'] },
-  English: { takeYourTime: 'No rush, take your time. Aaram se.', fillers: ['Hmm, okay…', 'Achha, okay…'] },
+  English: { takeYourTime: 'No rush, take your time.', fillers: ['Hmm, okay…', 'Okay…'] },
 };
 const EASY_QUESTION = {
   'hi-en': 'Did you have chai today?',

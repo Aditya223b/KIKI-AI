@@ -36,7 +36,7 @@ const adultsOnly = 'Thank you for telling me. Kiki is only for adults aged '+AGE
 const firstCallMinutes = () => bankLimits().trialMinutes;
 const minuteWords = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
 const minuteWordsHi = ['शून्य','एक','दो','तीन','चार','पाँच','छह','सात','आठ','नौ','दस'];
-const goalPrompt = 'Tell me in a voice note: why would you like to feel more confident speaking English? You can speak English, Hindi, or whichever language feels easiest.';
+const goalPrompt = 'Why would you like to feel more confident speaking English? Tell me in a voice note.';
 const goalQuestions = {
   English: goalPrompt,
   Hindi: 'एक छोटा वॉइस नोट भेजिए। आप किस मौके पर अंग्रेज़ी बोलने में ज़्यादा आत्मविश्वास चाहते हैं?',
@@ -49,11 +49,10 @@ const deadlineQuestions = {
   Tamil: 'எந்தத் தேதிக்குள் தயாராக விரும்புகிறீர்கள்? தேதி எதுவும் இல்லை என்றாலும் பரவாயில்லை.',
   Telugu: 'మీరు ఎప్పటిలోగా సిద్ధంగా ఉండాలనుకుంటున్నారు? గడువు లేకపోయినా పరవాలేదు.',
 };
-function replyLanguage(text, fallback='English') {
-  if (/[\u0900-\u097f]|\b(?:mujhe|mera|meri|naukri|haan)\b/i.test(text)) return 'Hindi';
-  if (/[\u0b80-\u0bff]/.test(text)) return 'Tamil';
-  if (/[\u0c00-\u0c7f]/.test(text)) return 'Telugu';
-  return fallback;
+// An input language or an ASR spelling is not a request to change Kiki's language.
+function requestedLanguage(text) {
+  const match=text.trim().match(/^(?:please )?(?:(?:can (?:we|you)|let['’]s|i (?:want to|would like to)) )?(?:speak|talk|reply|respond|continue|switch)(?: to me)? (?:only )?(?:(?:in|to) )?(english|hindi|tamil|telugu)(?: only)?(?: please)?[.!? ]*$/i);
+  return match && match[1][0].toUpperCase()+match[1].slice(1).toLowerCase();
 }
 const offer = () => 'Shall we practise that together on a friendly '+(minuteWords[firstCallMinutes()]||firstCallMinutes())+'-minute browser call? Say “call me now”, or tell me a time.';
 const origin = () => process.env.KIKI_PUBLIC_ORIGIN || 'http://localhost:3000';
@@ -63,7 +62,9 @@ const indiaOffset = 5.5 * hour;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const indiaDate = now => new Date(now + indiaOffset).toISOString().slice(0,10);
 export function joinJourney(id) {
-  return db.prepare("INSERT OR IGNORE INTO wa_journey(learner,stage) VALUES(?,'age')").run(id).changes;
+  const added=db.prepare("INSERT OR IGNORE INTO wa_journey(learner,stage) VALUES(?,'age')").run(id).changes;
+  if(added) db.prepare("UPDATE users SET comfort_language='English' WHERE id=?").run(id);
+  return added;
 }
 function update(id, stage) {
   db.prepare('UPDATE wa_journey SET stage=? WHERE learner=?').run(stage,id);
@@ -118,6 +119,15 @@ function respond(j,text,now) {
   if (j.paused) db.prepare('UPDATE wa_journey SET paused=0 WHERE learner=?').run(id);
   if (command?.type==='human') return say(user,'human');
   if(j.stage==='underage') return adultsOnly;
+  const selected=requestedLanguage(text);
+  const lang=selected || user.comfort_language || 'English';
+  if(selected) {
+    db.prepare('UPDATE users SET comfort_language=? WHERE id=?').run(selected,id);
+    if(j.stage==='age') return intro;
+    if(j.stage==='deadline') return deadlineQuestions[lang];
+    if(j.stage==='ready') return lang==='English' ? offer() : say({...user,comfort_language:lang},'nudge');
+    return goalQuestions[lang];
+  }
   if(j.stage==='age') {
     // Read the age declaration separately from the learner's reason for practising.
     const declaration=text.normalize('NFKC').replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
@@ -138,10 +148,9 @@ function respond(j,text,now) {
       messages.add({userId:id,role:'user',text,meta:{voice:j.voice,typed:!j.voice,channel:'whatsapp'}});
       return respond({...j,stage:'goal'},goal,now);
     }
-    return goalQuestions[replyLanguage(text)];
+    return goalQuestions[lang] || goalQuestions.English;
   }
   if(j.stage==='goal' || j.stage==='goal_after_date') {
-    const lang=replyLanguage(text);
     if(text.length<3 || /^(hi|hello|thanks|can you hear me|am i audible|hi,? i.?m audible|yes|okay|नमस्ते|வணக்கம்|నమస్కారం)[?!. ]*$/i.test(text)) return goalQuestions[lang];
     const date=targetDate(text,now);
     const dateOnly=/^(?:(?:by|on|in) )?(?:this |next )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|\d{4}-\d{2}-\d{2}|(?:\d+|one|two|three) (?:days?|weeks?|months?)|no (?:fixed )?(?:deadline|date)|शुक्रवार|कल|कोई तारीख तय नहीं)[.!?। ]*$/i;
