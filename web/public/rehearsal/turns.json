@@ -1,0 +1,19 @@
+{
+  "hello": {"text":"Hi, I’m Kiki, your AI English practice partner. What’s something you’d happily talk about for five minutes?", "options":{"Food":"food","Travel":"travel","Work":"work"}},
+  "food": {"text":"Tell me about a meal you look forward to. Who usually makes it?", "options":{"Someone cooks for me":"family","I make it":"cook","Talk about travel":"travel"}},
+  "family": {"text":"Imagine I’m at the table with you. What would I notice about that dish on the first bite?", "options":{"Help me describe it":"crisp","I have a story about it":"story","Talk about work":"work"}},
+  "cook": {"text":"I’m in your kitchen. What’s the first thing you’d show me how to do?", "options":{"Help me describe it":"crisp","Tell the story":"story","Talk about travel":"travel"}},
+  "crisp": {"text":"If it makes a little crunch when you bite it, you could say crispy. What’s the texture of yours?", "options":{"What does texture mean?":"texture","Tell the story":"story","Talk about travel":"travel"}},
+  "texture": {"text":"Texture is how food feels when you eat it. A dosa can have a crispy edge and a soft middle.", "options":{"Back to my story":"story","Travel":"travel","Wrap up":"end"}},
+  "travel": {"text":"Where would you love to go? Tell me the first thing you’d do when you arrived.", "options":{"Explore on my own":"explore","Ask someone local":"local","Talk about food":"food"}},
+  "explore": {"text":"You’ve got one afternoon and no itinerary. What catches your eye?", "options":{"What’s an itinerary?":"meaning","Tell a travel story":"story","Wrap up":"end"}},
+  "meaning": {"text":"An itinerary is your plan for a trip. For example, a train ride on Monday and a market visit on Tuesday.", "options":{"Back to my trip":"local","Switch to work":"work","Wrap up":"end"}},
+  "local": {"text":"Imagine I live there. What would you like to ask me about the place?", "options":{"Help me start":"starter","Tell a travel story":"story","Wrap up":"end"}},
+  "starter": {"text":"You could ask, “Where do you go when you have a free afternoon?” You can make that question your own.", "options":{"Talk about my day":"story","Talk about food":"food","Wrap up":"end"}},
+  "work": {"text":"What’s one part of your work you wish people understood better?", "options":{"An interview is coming up":"interview","Tell a work story":"story","Switch to travel":"travel"}},
+  "interview": {"text":"Think of something at work that went better because of you. What did you do?", "options":{"Help me start":"action","Tell the story":"story","Wrap up":"end"}},
+  "action": {"text":"You might start with “I noticed…” and then say what you changed. What did you notice?", "options":{"Tell the story":"story","Switch to food":"food","Wrap up":"end"}},
+  "story": {"text":"Take me to that moment. What happened next?", "options":{"Tell me about a useful phrase":"phrase","Switch to travel":"travel","Wrap up":"end"}},
+  "phrase": {"text":"“It turned out” is useful when the ending surprised you. How did your story turn out?", "options":{"Talk about work":"work","Talk about food":"food","Wrap up":"end"}},
+  "end": {"text":"Thanks for spending this time with me. What’s one thing from our chat you’d like to use again?", "options":{}}
+}

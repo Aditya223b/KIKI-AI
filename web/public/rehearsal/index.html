@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiki · Offline practice</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#123d35;font:17px/1.5 system-ui,sans-serif}main{max-width:36rem;margin:auto;padding:clamp(1rem,5vw,3rem)}header{display:flex;justify-content:space-between;align-items:center}h1{font:600 2.9rem Georgia,serif;letter-spacing:-.06em;margin:0}h2{font:500 1.9rem/1.25 Georgia,serif}article{background:white;border:1px solid #d2dbd3;border-radius:1.4rem;padding:1.4rem;margin:1.8rem 0}button{background:#165646;color:white;padding:.8rem 1rem;border:0;border-radius:1rem;font:inherit;cursor:pointer}button:focus-visible{outline:3px solid #9a7400}button:disabled{opacity:.6}#options{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem}.secondary{background:#e5eee8;color:#123d35}footer{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}small{font-size:.85rem}audio{width:100%}
+</style><main><header><h1>Kiki</h1><small>Offline practice</small></header>
+<p>Speak your answer aloud, then choose where the conversation goes. This guided demo uses recorded prompts. Your microphone stays off.</p>
+<article><h2 id="line" aria-live="polite">Ready for a practice call?</h2><audio id="voice" controls hidden></audio><div id="options"><button id="start" disabled>Start offline call</button></div></article>
+<p id="recap" hidden></p><footer><button class="secondary" id="save" disabled>Save offline copy</button><button class="secondary" id="finish" hidden>End call</button></footer><p id="status" role="status"></p></main>
+<script id="bundle" type="application/json">null</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const portable=JSON.parse(el('bundle').textContent);
+const cleanPage=document.documentElement.cloneNode(true);
+let turns, visited=new Set(), started=0;
+function playTurn(id) {
+  const turn=turns[id];
+  if(!started) started=Date.now();
+  el('line').textContent=turn.text;
+  const audio=el('voice');
+  audio.hidden=false;
+  audio.src=portable?.audio[id] || './audio/'+id+'.m4a';
+  audio.play().catch(()=>{});
+  const options=el('options');
+  options.replaceChildren();
+  for(const [label,next] of Object.entries(turn.options)) {
+    const b=document.createElement('button');
+    b.textContent=label;
+    b.onclick=()=>playTurn(next);
+    options.append(b);
+  }
+  el('finish').hidden=id==='end';
+  if(['food','travel','work'].includes(id)) visited.add(id);
+  if(id==='end') {
+    const elapsed=Math.round((Date.now()-started)/1000);
+    el('recap').hidden=false;
+    el('recap').textContent='Practice time '+Math.floor(elapsed/60)+'m '+elapsed%60+'s. Topics explored: '+([...visited].join(', ')||'introduction')+'.';
+    const again=document.createElement('button');
+    again.textContent='Start again';again.onclick=()=>{visited.clear();started=0;el('recap').hidden=true;playTurn('hello');};options.append(again);
+  }
+}
+async function download() {
+  el('save').disabled=true;
+  try {
+    const audio={};
+    await Promise.all(Object.keys(turns).map(async id=>{
+      const r=await fetch('./audio/'+id+'.m4a');
+      if(!r.ok) throw Error();
+      const blob=await r.blob();
+      audio[id]=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob);});
+    }));
+    const copy=cleanPage.cloneNode(true);
+    copy.querySelector('#bundle').textContent=JSON.stringify({turns,audio}).replace(/</g,'\\u003c');
+    const url=URL.createObjectURL(new Blob(['<!doctype html>'+copy.outerHTML],{type:'text/html'}));
+    const link=document.createElement('a');link.href=url;link.download='kiki-offline-call.html';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    el('status').textContent='Offline copy prepared. Open the downloaded HTML file to rehearse.';
+  }catch{el('status').textContent='Download incomplete. Reconnect and try again.';}
+  finally{el('save').disabled=false;}
+}
+async function init(){
+  try{
+    turns=portable?.turns || await (await fetch('./turns.json')).json();
+    el('start').disabled=false;el('start').onclick=()=>playTurn('hello');
+    el('finish').onclick=()=>playTurn('end');
+    el('save').hidden=Boolean(portable);
+    el('save').disabled=false;el('save').onclick=download;
+    if(portable) el('status').textContent='Ready offline. Audio is included in this file.';
+    else if('serviceWorker' in navigator){
+      await navigator.serviceWorker.register('./sw.js');
+      await navigator.serviceWorker.ready;
+      el('status').textContent='Ready offline on this device. You can reload this page without a connection.';
+    }
+  }catch{el('status').textContent='Could not prepare offline practice. Reconnect to load it or open your saved copy.';}
+}
+init();
+</script></html>

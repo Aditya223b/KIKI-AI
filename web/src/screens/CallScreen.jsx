@@ -122,6 +122,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
   const [interim, setInterim] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [dial, setDial] = useState(user.dial ?? 20);
+  const [connectionFailed,setConnectionFailed]=useState(false);
   const [error, setError] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
   const [demoMode, setDemoMode] = useState(false);
@@ -394,6 +395,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             if (!mentor || error.status) throw error;
             res = await api.callTurn(user.id,start.callId,payload);
           }
+          setConnectionFailed(false);
           version = res.exerciseVersion;
           if(res.maxCallSeconds && callRef.current && res.maxCallSeconds<callRef.current.maxCallSeconds){
             callRef.current.maxCallSeconds=res.maxCallSeconds;
@@ -405,6 +407,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         } catch (e) {
 
           if (e.status === 409) return endRef.current('closed');
+          setConnectionFailed(true);
           addCaption({ id: `e-${Date.now()}`, role: 'system', text: 'Connection problem — say that again?' });
           continue;
         }
@@ -558,6 +561,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           {phase === 'listening' && <meter className="w-20" aria-label="Microphone level" min="0" max="1" value={level} />}
           {mentor && phase==='kiki' && !timeUpRef.current && <button type="button" onClick={()=>player.stop()} className="mt-2 rounded-full bg-white/15 px-4 py-2">My turn</button>}
           {phase==='confirmTyping' && <><p>Voice input is unavailable. You can use this call for typed practice.</p><button className="mt-3 rounded-full bg-white px-4 py-2 text-black" onClick={()=>confirmTyping.current?.()}>Join with typed replies</button></>}
+          {(error || connectionFailed) && <a href="/rehearsal/index.html" className="block underline">Open offline practice demo</a>}
           {error && <p className="mt-2 max-w-[300px] text-sm text-white/85">{error}</p>}
         </div>
       </div>
