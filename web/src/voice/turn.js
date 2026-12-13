@@ -21,7 +21,7 @@ const CONTINUERS = new Set([
 
 // How much silence ends the turn, given what has been said so far. Learners pause to find
 // words, so short or unfinished-sounding sentences get extra time.
-const QUICK_END_MS = 850;
+const QUICK_END_MS = 450;
 
 export function silenceNeeded(text, base) {
   const words = text.toLowerCase().replace(/[.,!?।]+$/u, '').split(/\s+/).filter(Boolean);
@@ -154,7 +154,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     // ("and…", "because…"), and the mic has been quiet for a moment. Saves ~1 s per turn.
     const quick =
       useStt && hasText && !interimText.trim() && !vad?.speaking && need === silenceEndMs &&
-      (!vad || vad.silentForMs >= QUICK_END_MS) && sinceWords >= QUICK_END_MS - 200;
+      (!vad?.heardSpeech || vad.silentForMs >= QUICK_END_MS) && sinceWords >= QUICK_END_MS;
     const over = useStt ? (vadOver && hasText) || sttQuiet || quick : vadOver;
     if (noiseOnly) {
       noise = true;

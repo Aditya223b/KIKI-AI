@@ -1,3 +1,4 @@
+import { warmFirstClip } from './callAudioWarmup.js';
 // The WhatsApp handoff opens a call. The conversation fills the profile independently.
 import { firstCallVoice, casualFollowup } from './firstCallVoice.js';
 import { db } from '../db.js';
@@ -83,7 +84,7 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
   const simpleAnswer=(field==='timing' && /^(no|none|nope|not really)[.! ]*$/i.test(value)) || simple && (field==='timing'||field==='cadence'||(!targetDate(value,Date.now()) && !daysPerWeek(value))) && (field==='cadence' ? daysPerWeek(value)>0 : patterns[field]?.test(value));
   if (useModel && !directSchedule && !(simpleAnswer && ['timing','cadence'].includes(field)) && !skip.test(value) && safe(value)) {
     try {
-      const {json}=await generate({purpose:'call-onboarding',maxTokens:420,temperature:0.45,
+      const {json}=await generate({purpose:'call-onboarding',onReply:warmFirstClip,maxTokens:420,temperature:0.45,
         system:firstCallVoice + ` Respond in the chosen language. Return a JSON object with reply first (your entire spoken turn), followed by any explicitly supplied profile fields: situation (work, studies or daily life), goal (what English would help with), timing (deadline), cadence (days per week), difficulty (self-described), minutes (daily practice). Include only exact short quotes from the current learner turn. Omit unrelated fields. A holiday date is not an English deadline. The suggested question is optional. Return asks as situation, goal, timing, or cadence only if your reply actually asks for that detail; otherwise null. Do not ask again for information the learner just gave. If the learner independently explains a reason or narrates an event in English, evidence may contain one exact excerpt demonstrating it; omit it for an echo, question or isolated phrase.`,
         messages:[{role:'user',text:JSON.stringify({known:p,recentConversation:history,question:onboardingPrompt(p,lang),language:lang,learner:value})}]});
       answer=json||{};

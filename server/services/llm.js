@@ -1,6 +1,7 @@
 // LLM provider adapter: Gemini, OpenAI or Anthropic, chosen by LLM_PROVIDER.
 // generateJSON() asks for a JSON object, parses it (one retry on bad JSON, as in the plan),
 // and counts every request in llm_usage.
+import { readCallStream } from './claudeCallStream.js';
 import { config } from '../config.js';
 import { recordRequest, dailyLimitReached } from './usage.js';
 
@@ -24,7 +25,7 @@ function retryDelayMs(data, text) {
   return m ? Math.ceil(Number(m[1] || m[2]) * 1000) : null;
 }
 
-export async function post(url, headers, body, deadline) {
+export async function post(url, headers, body, deadline, onReply) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), deadline ? Math.max(1,deadline-Date.now()) : TIMEOUT_MS);
   try {
@@ -34,6 +35,7 @@ export async function post(url, headers, body, deadline) {
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
+    if (onReply && res.ok) return await readCallStream(res.body,onReply);
     const text = await res.text();
     let data = null;
     try {
@@ -122,17 +124,18 @@ const providers = {
     };
   },
 
-  async anthropic({ system, messages, temperature, maxTokens, deadline }) {
+  async anthropic({ system, messages, temperature, maxTokens, deadline, onReply }) {
     const data = await post(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': config.llm.apiKey, 'anthropic-version': '2023-06-01' },
       {
         model: config.llm.model,
         max_tokens: maxTokens,
+        ...(onReply && {stream:true}),
         ...(/^claude-haiku-5-5/.test(config.llm.model) ? {} : { temperature }),
         system,
         messages: alternate(messages).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
-      },deadline,
+      },deadline,onReply,
     );
     return {
       text: (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''),
@@ -174,7 +177,7 @@ export function parseJsonLoose(text) {
  * @param {string} o.purpose  label for logs ("call reply", "greeting", "onboarding")
  * @returns {Promise<{ json: object|null, raw: string }>}
  */
-export async function generateJSON({ system, messages, schema, purpose, maxTokens = 400, temperature = config.llm.temperature }) {
+export async function generateJSON({ system, messages, schema, purpose, onReply, maxTokens = 400, temperature = config.llm.temperature }) {
   if (!config.llm.enabled) throw new LlmError('LLM key not set');
   if (dailyLimitReached()) throw new LlmError('LLM_DAILY_LIMIT reached', { rateLimited: true });
   const call = providers[config.llm.provider];
@@ -185,7 +188,7 @@ export async function generateJSON({ system, messages, schema, purpose, maxToken
     const t0 = Date.now();
     let out;
     try {
-      out = await call({ system, messages, schema, temperature, maxTokens, deadline });
+      out = await call({ system, messages, schema, temperature, maxTokens, deadline, onReply });
     } catch (e) {
       const today = countRequest({ ok: false, rateLimited: e.rateLimited });
       console.warn(`[llm] ${config.llm.provider} ${purpose} failed (${e.status || ''} ${e.message.slice(0, 160)}) · ${today} requests today`);
