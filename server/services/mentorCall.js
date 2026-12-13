@@ -1,7 +1,9 @@
 // The call owns its clock, current exercise and the receipts for processed turns.
 import { db, calls, messages, words } from '../db.js';
 import {finishCall} from './finishCall.js';
-import {allowance,reserve} from './minutesBank.js';
+import {allowance,reserve,bankLimits} from './minutesBank.js';
+import { rules } from './policy.js';
+import { logSafety } from './safety.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
@@ -20,6 +22,12 @@ db.exec(`
     response TEXT NOT NULL, PRIMARY KEY(call_id,request_id)
   );
 `);
+// last_seen: the last turn or heartbeat from the browser. A call with no sign of life for
+// policies.json's callIdleCloseSeconds is closed at that moment (services/callWatch.js).
+if (!db.prepare('PRAGMA table_info(mentor_calls)').all().some((c) => c.name === 'last_seen'))
+  db.exec('ALTER TABLE mentor_calls ADD COLUMN last_seen INTEGER');
+export const touchCall = (callId, now = Date.now()) =>
+  db.prepare('UPDATE mentor_calls SET last_seen=? WHERE call_id=?').run(now, callId);
 
 const missions = {
   job: [
@@ -141,13 +149,16 @@ export const startExercise = db.transaction((user) => {
     if (limits.reason) return {blocked:limits};
     calls.closeOpen(user.id);
     call = calls.create(user.id);
-    const seconds=previous ? limits.maxSeconds : Math.min(300,limits.maxSeconds);
+    // The first call is capped at the trial's minutes per call (pricing.json), like the invite says.
+    const seconds=previous ? limits.maxSeconds : Math.min(bankLimits().trialMinutes*60,limits.maxSeconds);
     reserve(user.id,call.id,seconds,now);
     const timeEn=seconds%60===0 ? (seconds/60)+' minutes' : Math.floor(seconds/60)+' min '+seconds%60+' sec';
     const timeHi=seconds%60===0 ? (seconds/60)+' मिनट' : Math.floor(seconds/60)+' मिनट '+seconds%60+' सेकंड';
     const mission = missionFor(user);
     const reminder = openerReminder(user, previous, mission);
-    const text = reminder +
+    // Every call opens by saying Kiki is an AI.
+    const disclosure = line(user, 'Hi, I’m Kiki, your AI practice partner.', 'नमस्ते, मैं Kiki हूँ, आपकी AI प्रैक्टिस साथी।') + ' ';
+    const text = disclosure + reminder +
       line(
         user,
         `We have ${timeEn}. You can start in your own language.`,
@@ -168,13 +179,17 @@ export const startExercise = db.transaction((user) => {
     const focus = dailyFocus(mission.category, prior?.focus, day);
     const state = { mission, focus, expression: prior?.expression || null, stage: 'think', text, messageId: first.id };
     db.prepare(
-      'INSERT INTO mentor_calls(call_id,seconds,state) VALUES (?,?,?)',
-    ).run(call.id, seconds, JSON.stringify(state));
+      'INSERT INTO mentor_calls(call_id,seconds,state,last_seen) VALUES (?,?,?,?)',
+    ).run(call.id, seconds, JSON.stringify(state), now);
     row = rowFor(call.id);
   }
   const state = JSON.parse(row.state);
+  touchCall(call.id);
+  const warnAt = row.seconds - rules.callWarningSeconds;
   return {
     callId: call.id,
+    // At one minute left Kiki says this line; at zero the server ends the call.
+    warning: warnAt > 0 ? { atSeconds: warnAt, text: line(user, 'One minute left. Let’s finish this line.', 'एक मिनट बचा है। यह वाक्य पूरा करते हैं।') } : null,
     startedAt: call.started_at,
     elapsedMs: Date.now() - Date.parse(call.started_at),
     maxCallSeconds: row.seconds,
@@ -210,7 +225,7 @@ async function buildPattern(user, state, text) {
         temperature: 0,
         maxTokens: 120,
         system:
-          'Translate the latest learner idea faithfully into a short natural English practice sentence. Keep the learner\'s own topic and words; the mission is only background and must never replace what they said. If they ask for something (for example "write my essay"), the sentence is them saying that same request politely. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details.',
+          'Translate the latest learner idea faithfully into a short natural English practice sentence. Keep the learner\'s own topic and words; the mission is only background and must never replace what they said. If they ask for something (for example "write my essay"), the sentence is them saying that same request politely. A correction overrides previous details. Return JSON {"sentence":"...","slot":"...","swap":"..."} where slot is one word in sentence and swap is a different grammatical replacement. If unclear return {}. Never invent personal details. Never write romantic, medical, legal or financial advice content; return {} instead.',
         messages: [
           {
             role: 'user',
@@ -274,6 +289,7 @@ export async function exerciseTurn(user, call, input) {
     typeof input.requestId === 'string' && input.requestId.slice(0, 100);
   const cached = receipt(call.id, key);
   if (cached) return JSON.parse(cached.response);
+  touchCall(call.id);
   const state = JSON.parse(row.state);
   const spoken = String(input.text || '')
     .trim()
@@ -315,12 +331,16 @@ export async function exerciseTurn(user, call, input) {
     extra = {},
     credit = null;
   const wasStage = state.stage;
+  let crisis = false;
   if (state.action || guard.type === 'crisis') {
     if (state.action !== 'end_call') {
+      // Practice stops: a caring line and the helpline, the call ends, and its minutes are free.
+      crisis = guard.type === 'crisis';
       state.text = LINES.crisis;
       state.action = 'show_helpline';
       meta.special = 'crisis';
       extra.helpline = HELPLINE;
+      extra.ended = true;
     }
   } else if (guard.type === 'blocked') {
     state.strikes = (state.strikes || 0) + 1;
@@ -346,6 +366,15 @@ export async function exerciseTurn(user, call, input) {
         );
     meta.special = 'noise';
     extra.noise = true;
+    // Empty or unclear speech twice in a row: the line may be noisy, so offer typing.
+    state.misses = (state.misses || 0) + 1;
+    if (state.misses >= rules.sttMissesBeforeTyping) {
+      state.text = tell(
+        'The line may be noisy. You can type your answer in the box below instead.',
+        'लाइन में शायद शोर है। आप नीचे बॉक्स में अपना जवाब लिख भी सकते हैं।',
+      );
+      extra.action = 'offer_typing';
+    }
   } else if (
     /can you hear me|am i audible|आवाज़ आ रही|सुन पा रहे/i.test(spoken)
   ) {
@@ -458,6 +487,7 @@ export async function exerciseTurn(user, call, input) {
       ' ' +
       state.suggestion;
   }
+  if (meta.special !== 'noise') state.misses = 0;
   return db.transaction(() => {
     const replay = receipt(call.id, key);
     if (replay) return JSON.parse(replay.response);
@@ -478,7 +508,8 @@ export async function exerciseTurn(user, call, input) {
         text,
         meta,
       });
-    if (spoken)
+    // A crisis turn's words are never stored: only that it happened (safety log, no text).
+    if (spoken && !crisis)
       log('user', spoken, { confidence: input.sttConfidence ?? null });
     const msg = log('kiki', state.text, {
       ...meta,
@@ -511,6 +542,10 @@ export async function exerciseTurn(user, call, input) {
         key,
         JSON.stringify(result),
       );
+    if (crisis) {
+      logSafety({ userId: user.id, callId: call.id, channel: 'call', kind: 'crisis' });
+      finishCall(user, calls.get(call.id), { free: true });
+    }
     return result;
   })();
 }

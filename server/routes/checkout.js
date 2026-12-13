@@ -4,60 +4,16 @@ import { db, messages, users } from '../db.js';
 import { allowance, grantMinutes, topupWindow } from '../services/minutesBank.js';
 import { offers as priced, planLabel } from '../services/quotes.js';
 import { queueLearnerNote } from '../services/whatsappJourney.js';
+import { failure, firstEvent, mode, provider } from '../services/payments.js';
 
-db.exec(`CREATE TABLE IF NOT EXISTS payments (
- id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), option TEXT NOT NULL,
- amount INTEGER NOT NULL, minutes INTEGER NOT NULL, ends_at INTEGER NOT NULL,
- mode TEXT NOT NULL, status TEXT NOT NULL, provider_order TEXT UNIQUE, provider_ref TEXT UNIQUE,
- created_at INTEGER NOT NULL
-)`);
-// The quote each order was priced at, so the webhook credits exactly what was paid for.
-{
-  const cols = new Set(db.prepare('PRAGMA table_info(payments)').all().map((c) => c.name));
-  if (!cols.has('days')) db.exec('ALTER TABLE payments ADD COLUMN days INTEGER');
-  if (!cols.has('minutes_per_day')) db.exec('ALTER TABLE payments ADD COLUMN minutes_per_day INTEGER');
-  if (!cols.has('kind')) db.exec("ALTER TABLE payments ADD COLUMN kind TEXT NOT NULL DEFAULT 'plan'");
-}
 const owned = (id, user) =>
   db
     .prepare('SELECT * FROM payments WHERE id=? AND user_id=?')
     .get(id, user.id);
-const failure = (status, message) =>
-  Object.assign(new Error(message), { status });
-function mode() {
-  const key = process.env.RAZORPAY_KEY_ID,
-    secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!key && !secret) return 'demo';
-  if (!key?.startsWith('rzp_test_') || !secret)
-    throw failure(503, 'Checkout needs a matching pair of Razorpay test keys.');
-  return 'razorpay';
-}
 // Priced on the server now (services/quotes.js). Never from the browser.
 function offers(user, asked) {
   const now = Date.now();
   return priced(user, now, allowance(user, now), topupWindow(user, now), asked);
-}
-async function provider(path, body) {
-  if (mode() !== 'razorpay') throw failure(503, 'Test gateway unavailable.');
-  try {
-    const response = await fetch('https://api.razorpay.com/v1/' + path, {
-      method: body ? 'POST' : 'GET',
-      signal: AbortSignal.timeout(5500),
-      headers: {
-        Authorization:
-          'Basic ' +
-          Buffer.from(
-            process.env.RAZORPAY_KEY_ID + ':' + process.env.RAZORPAY_KEY_SECRET,
-          ).toString('base64'),
-        'Content-Type': 'application/json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!response.ok) throw Error();
-    return await response.json();
-  } catch {
-    throw failure(503, 'Test gateway unavailable. Please retry.');
-  }
 }
 const view = (r) => ({
   id: r.id,
@@ -69,9 +25,12 @@ const view = (r) => ({
   providerOrder: r.provider_order,
   ...(r.mode === 'razorpay' ? { key: process.env.RAZORPAY_KEY_ID } : {}),
 });
+// Credits the order's stored quote. Called from the verified webhook (Razorpay) or the demo
+// checkout only: never from /confirm, /status or a success redirect in Razorpay mode.
 const complete = db.transaction((row, user, ref) => {
   const current = owned(row.id, user);
-  if (current.status === 'paid') return view(current);
+  if (current.status === 'paid' || current.status === 'refunded') return view(current);
+  if (!firstEvent(ref, row.id)) return view(current);
   if (
     current.status !== 'pending' &&
     !(current.mode === 'razorpay' && current.status === 'cancelled')
@@ -83,8 +42,9 @@ const complete = db.transaction((row, user, ref) => {
     minutesPerDay: row.minutes_per_day ?? null,
     kind: row.kind === 'topup' || row.option === 'topup' ? 'topup' : 'plan',
   });
-  db.prepare("UPDATE payments SET status='paid',provider_ref=? WHERE id=?").run(
+  db.prepare("UPDATE payments SET status='paid',provider_ref=?,paid_at=? WHERE id=?").run(
     ref,
+    Date.now(),
     row.id,
   );
   messages.add({
@@ -217,10 +177,11 @@ async function reconcile(row, user) {
     ).run(row.id);
     return view(owned(row.id, user));
   }
+  // Razorpay orders turn 'paid' only when the signed webhook arrives; until then this reports
+  // pending, and whether the gateway has captured it, so the page can say "confirming…".
   if (row.mode === 'razorpay' && row.status === 'pending') {
     const data = await provider('orders/' + row.provider_order + '/payments');
-    const payment = data.items?.find((p) => captured(p, row));
-    if (payment) return complete.immediate(row, user, payment.id);
+    return { ...view(row), captured: Boolean(data.items?.some((p) => captured(p, row))) };
   }
   return view(row);
 }
@@ -266,7 +227,8 @@ router.post(
       throw failure(400, 'Invalid payment signature.');
     if (!captured(await provider('payments/' + pid), row))
       throw failure(409, 'Payment awaiting capture. Check status again.');
-    return complete.immediate(row, req.mentor, pid);
+    // Verified, but not credited here: the webhook credits it, once.
+    return { ...view(owned(row.id, req.mentor)), captured: true };
   }),
 );
 export const paymentEvents = [

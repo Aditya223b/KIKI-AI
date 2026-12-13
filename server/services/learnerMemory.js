@@ -14,33 +14,10 @@ const OWNED_USES = 3;
 const OWNED_DAYS = 2;
 const FIXED_AFTER_CALLS = 2;
 
-// ---- Sensitive topics: never stored, whatever the model returns ----
-const SENSITIVE = new RegExp(
-  '\\b(?:' +
-    [
-      // health
-      'health', 'ill(?:ness)?', 'sick(?:ness)?', 'diseases?', 'diabet\\w*', 'cancer', 'tumou?r', 'asthma', 'covid', 'hiv', 'aids',
-      'depress\\w*', 'anxiety', 'mental health', 'therapy', 'therapist', 'psychiatr\\w*', 'medicines?', 'medication', 'surgery',
-      'pregnan\\w*', 'miscarriage', 'disabilit\\w*', 'disabled', 'blood pressure', 'sugar patient', 'injur\\w*', 'bimar\\w*',
-      // religion and caste
-      'religio\\w*', 'hindu\\w*', 'muslim\\w*', 'islam\\w*', 'christian\\w*', 'sikh\\w*', 'jain', 'buddhis\\w*', 'temples?', 'mosques?',
-      'masjid', 'mandir', 'church(?:es)?', 'gurudwara', 'gurdwara', 'god', 'allah', 'pray\\w*', 'namaz', 'puja', 'pooja', 'caste', 'castes',
-      'dalit', 'brahmin\\w*', 'obc', 'sc/st', 'jaati', 'jati',
-      // money and income
-      'salary', 'salaries', 'income', 'earns?', 'earning\\w*', 'lakhs?', 'crores?', 'rupees', 'rs', 'inr', 'loans?', 'debts?', 'emi',
-      'ctc', 'lpa', 'paid \\d+', 'bank balance', 'savings', 'paisa', 'paise',
-      // sexuality and relationships of that kind
-      'sex\\w*', 'gay', 'lesbian', 'bisexual', 'transgender', 'queer', 'lgbt\\w*',
-      // politics
-      'politic\\w*', 'elections?', 'vot(?:e|es|ed|ing)', 'bjp', 'congress party', 'modi', 'rahul gandhi',
-      // crime and abuse
-      'crimes?', 'criminal', 'arrest\\w*', 'jail', 'prison', 'police case', 'theft', 'stole', 'stolen', 'murder\\w*', 'drugs?',
-      'abus\\w*', 'violence', 'violent', 'harass\\w*', 'assault\\w*', 'rape\\w*', 'molest\\w*', 'dowry', 'beat(?:s|en)? me', 'hits? me',
-    ].join('|') +
-    ')\\b|₹',
-  'i',
-);
-export const isSensitive = (text) => SENSITIVE.test(String(text || ''));
+// Sensitive topics (health, religion, caste, money, sexuality, politics, crime) are never
+// stored, whatever the model returns. The list lives in services/sensitive.js.
+export { isSensitive } from './sensitive.js';
+import { isSensitive } from './sensitive.js';
 
 // ---- Small helpers ----
 const nowIso = () => new Date().toISOString();

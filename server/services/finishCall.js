@@ -11,8 +11,13 @@ export function onCallFinished(fn) {
   finishListeners.push(fn);
 }
 
-export const finishCall = db.transaction((user, call) => {
+// Options: endedAt closes the call at that moment (the browser went away; charge only the time
+// used); free leaves the call uncharged (a crisis ended it).
+export const finishCall = db.transaction((user, call, { endedAt = null, free = false } = {}) => {
   const alreadyEnded = Boolean(calls.get(call.id).ended_at);
+  if (!alreadyEnded && endedAt)
+    db.prepare('UPDATE calls SET ended_at=? WHERE id=? AND ended_at IS NULL').run(
+      new Date(Math.max(Date.parse(call.started_at), Math.min(endedAt, Date.now()))).toISOString(), call.id);
   if (user.mentor_step === 6 && !alreadyEnded) {
     const mentor = db
       .prepare('SELECT seconds FROM mentor_calls WHERE call_id=?')
@@ -31,7 +36,7 @@ export const finishCall = db.transaction((user, call) => {
       );
   }
   const ended = calls.end(call.id);
-  settle(ended);
+  settle(ended, { free });
   forgetCall(call.id);
   const durationSec = Math.max(
     0,

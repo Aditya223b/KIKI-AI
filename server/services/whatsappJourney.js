@@ -2,10 +2,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { db, users, messages } from '../db.js';
 import { deadline, keywordGoal } from './goalInputs.js';
 import { parseCallTime } from './firstRun.js';
-import { checkGuardrails, LINES } from './guardrails.js';
-import { allowance } from './minutesBank.js';
-import { quotePlans } from './quotes.js';
-import { dashboardLink } from './callLink.js';
+import { checkGuardrails, LINES, blockedLine } from './guardrails.js';
+import { logSafety } from './safety.js';
+import { bankLimits } from './minutesBank.js';
+import { allowance, minutesLeft } from './minutesBank.js';
+import { link } from './callLink.js';
+import { readCommand, say, logOutbound, queueNote, planUnprompted, inQuietHours as quiet, indiaDate as dayOf } from './messaging.js';
+import { rules } from './policy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
   learner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, stage TEXT NOT NULL,
@@ -14,7 +17,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
   CREATE TABLE IF NOT EXISTS wa_links (digest TEXT PRIMARY KEY, learner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);`);
 // Learner call settings from the dashboard. Quiet hours run overnight from quiet_start to
 // quiet_end (India time): no unprompted message then, nor while paused.
-export const QUIET_START = '21:30', QUIET_END = '08:00';
+export const QUIET_START = rules.quietStart, QUIET_END = rules.quietEnd;
 {
   const cols = new Set(db.prepare('PRAGMA table_info(wa_journey)').all().map(c => c.name));
   if (!cols.has('quiet_start')) db.exec(`ALTER TABLE wa_journey ADD COLUMN quiet_start TEXT DEFAULT '${QUIET_START}'`);
@@ -24,12 +27,15 @@ export const QUIET_START = '21:30', QUIET_END = '08:00';
   if (!cols.has('renewal_for')) db.exec('ALTER TABLE wa_journey ADD COLUMN renewal_for TEXT');
   if (!cols.has('trial_notice')) db.exec('ALTER TABLE wa_journey ADD COLUMN trial_notice INTEGER NOT NULL DEFAULT 0');
 }
-// True when clock (HH:MM) falls in the quiet window; the window may wrap past midnight.
-export function inQuietHours(clock, start = QUIET_START, end = QUIET_END) {
-  if (!start || !end || start === end) return false;
-  return start < end ? clock >= start && clock < end : clock >= start || clock < end;
-}
-export const intro = 'Hi, I’m Kiki, your AI English speaking partner. Are you 18 or older? Send me a short voice note to say yes or no.';
+// True when clock (HH:MM) falls in the quiet window (services/messaging.js).
+export const inQuietHours = quiet;
+const AGE = rules.minimumAge;
+export const intro = 'Hi, I’m Kiki, your AI English speaking partner. Are you '+AGE+' or older? Send me a short voice note to say yes or no.';
+// A kind "no": Kiki is for adults, and the journey stops here.
+const adultsOnly = 'Thank you for telling me. Kiki is only for adults aged '+AGE+' and over, so we can’t practise together. Take care 🌼';
+const firstCallMinutes = () => bankLimits().trialMinutes;
+const minuteWords = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
+const minuteWordsHi = ['शून्य','एक','दो','तीन','चार','पाँच','छह','सात','आठ','नौ','दस'];
 const goalPrompt = 'Tell me in a voice note: why would you like to feel more confident speaking English? You can speak English, Hindi, or whichever language feels easiest.';
 const goalQuestions = {
   English: goalPrompt,
@@ -49,7 +55,7 @@ function replyLanguage(text, fallback='English') {
   if (/[\u0c00-\u0c7f]/.test(text)) return 'Telugu';
   return fallback;
 }
-const offer = 'Shall we practise that together on a friendly five-minute browser call? Say “call me now”, or tell me a time.';
+const offer = () => 'Shall we practise that together on a friendly '+(minuteWords[firstCallMinutes()]||firstCallMinutes())+'-minute browser call? Say “call me now”, or tell me a time.';
 const origin = () => process.env.KIKI_PUBLIC_ORIGIN || 'http://localhost:3000';
 const hour = 3600000;
 const day = 24 * hour;
@@ -62,15 +68,10 @@ export function joinJourney(id) {
 function update(id, stage) {
   db.prepare('UPDATE wa_journey SET stage=? WHERE learner=?').run(stage,id);
 }
+// The call link (made when the message is sent), or the plan page when no minutes are left.
 function invitation(id, now) {
-  const bank = allowance(users.get(id), now);
-  if (bank.reason) {
-    return 'Your practice allowance is used up for now. Here’s how to keep practising: '+dashboardLink(id,'#plans');
-  }
-  const key = randomBytes(32).toString('hex');
-  db.prepare('DELETE FROM wa_links WHERE expires<=?').run(now);
-  db.prepare('INSERT INTO wa_links VALUES(?,?,?)').run(hash(key),id,now+hour);
-  return 'Tap to join Kiki in your browser. This private link lasts one hour. '+origin()+'/call#join='+key;
+  const user = users.get(id);
+  return allowance(user, now).reason ? say(user, 'noMinutes') : say(user, 'invite');
 }
 export function redeem(key) {
   if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return null;
@@ -94,36 +95,40 @@ function startPractice(id, when) {
     WHERE id=?`).run(when.deadline_date,when.plan_length_days,id);
   update(id,'ready');
   const lang=users.get(id).comfort_language;
-  if(lang==='Hindi') return 'क्या हम पाँच मिनट इसकी प्रैक्टिस करें? अभी शुरू करने के लिए “कॉल करो” कहिए, या अपना समय बताइए।';
-  if (lang==='Tamil') return 'ஐந்து நிமிடம் சேர்ந்து பேசிப் பயிற்சி செய்யலாமா?';
-  if (lang==='Telugu') return 'ఐదు నిమిషాలు కలిసి మాట్లాడి సాధన చేద్దామా?';
-  return offer;
-}
-function nextTime(time, now, tomorrow=false) {
-  const at=Date.parse(indiaDate(now)+'T'+time+':00+05:30');
-  return tomorrow || at<=now ? at+day : at;
+  if(lang==='Hindi') return 'क्या हम '+(minuteWordsHi[firstCallMinutes()]||firstCallMinutes())+' मिनट इसकी प्रैक्टिस करें? अभी शुरू करने के लिए “कॉल करो” कहिए, या अपना समय बताइए।';
+  if (lang==='Tamil') return firstCallMinutes()+' நிமிடம் சேர்ந்து பேசிப் பயிற்சி செய்யலாமா?';
+  if (lang==='Telugu') return firstCallMinutes()+' నిమిషాలు కలిసి మాట్లాడి సాధన చేద్దామా?';
+  return offer();
 }
 function respond(j,text,now) {
   const id=j.learner;
   const risk=checkGuardrails(text);
-  if(risk.type==='crisis') return LINES.crisis;
-  if(risk.type==='blocked') return LINES.blockedLast;
-  if (/^(?:stop|pause|unsubscribe)\b/i.test(text)) {
+  if(risk.type==='crisis') { logSafety({userId:id,channel:'whatsapp',kind:'crisis'}); return LINES.crisis; }
+  // Off-topic (romance, medical, legal, money, politics…): one kind line, then back to practice.
+  if(risk.type==='blocked') return blockedLine(risk.topic,users.get(id)?.comfort_language||'English',1);
+  const command=readCommand(text,now);
+  const user=users.get(id);
+  if (command?.type==='stop') {
+    // Quiet until the learner writes again (or turns Kiki back on in settings).
     db.prepare('UPDATE wa_journey SET paused=1,next_at=NULL,is_requested=0 WHERE learner=?').run(id);
-    db.prepare("DELETE FROM outbound_notes WHERE type='prompt' AND phone IN (SELECT phone FROM enrollments WHERE learner=?)").run(id);
-    return 'Reminders are paused. You can message me when you want to practise.';
+    db.prepare("DELETE FROM outbound_notes WHERE type IN ('prompt','offer') AND phone IN (SELECT phone FROM enrollments WHERE learner=?)").run(id);
+    return say(user,'paused');
   }
-  if(j.stage==='underage') return 'Kiki practice is available to adults aged 18 and over.';
+  // Any other message from the learner ends a pause.
+  if (j.paused) db.prepare('UPDATE wa_journey SET paused=0 WHERE learner=?').run(id);
+  if (command?.type==='human') return say(user,'human');
+  if(j.stage==='underage') return adultsOnly;
   if(j.stage==='age') {
     // Read the age declaration separately from the learner's reason for practising.
     const declaration=text.normalize('NFKC').replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
     const ageMatch=declaration.match(/(?:i(?:’m|'m| am)|aged?)\s+(\d{1,2})\b|\b(\d{1,2})\s*(?:years? old|साल)|^(\d{1,2})[.!]?$/i);
     const age=ageMatch?Number(ageMatch.slice(1).find(Boolean)):null;
-    if ((age!==null && age<18) || /^(?:no|nope|nahi|nahin)\b|^(?:नहीं|இல்லை|కాదు)|\b(?:under ?18|a minor|not (?:yet )?(?:18|an adult))\b/i.test(declaration)) {
-      update(id,'underage'); return 'Kiki practice is available to adults aged 18 and over.';
+    if ((age!==null && age<AGE) || /^(?:no|nope|nahi|nahin)\b|^(?:नहीं|இல்லை|కాదు)|\b(?:a minor|not (?:yet )?an adult)\b/i.test(declaration) ||
+        new RegExp('\\b(?:under ?'+AGE+'|not (?:yet )?'+AGE+')\\b','i').test(declaration)) {
+      update(id,'underage'); return adultsOnly;
     }
-    const yes=/^(?:yes|yeah|yep|haan)\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i'm) an adult\b|^18\+$/i;
-    if (!(age>=18) && !yes.test(declaration)) return intro;
+    const yes=new RegExp('^(?:yes|yeah|yep|haan)\\b|^(?:हाँ|हां|ஆம்|అవును)|^(?:i am|i’m|i\'m) an adult\\b|^'+AGE+'\\+$','i');
+    if (!(age>=AGE) && !yes.test(declaration)) return intro;
     db.prepare('UPDATE users SET adult_at=? WHERE id=?').run(new Date(now).toISOString(),id);
     update(id,'goal');
     // A voice note can answer several questions in one breath.
@@ -157,92 +162,46 @@ function respond(j,text,now) {
     const date=targetDate(text,now);
     return date?startPractice(id,date):deadlineQuestions[users.get(id).comfort_language] || deadlineQuestions.English;
   }
-  if (/not now|^later\b|^thanks|अभी नहीं/i.test(text)) {
-    db.prepare('UPDATE wa_journey SET next_at=?,is_requested=0 WHERE learner=?').run(j.daily_time?nextTime(j.daily_time,now,true):null,id);
-    return 'Of course. Say “call” whenever you’re ready.';
-  }
-  if (/\b(at|tomorrow|daily|every day|each day|morning|evening)\b|बजे/i.test(text)) {
-    const time=parseCallTime(text).time;
-    if(!time) return 'What time works for you? For example, “tomorrow at 6 AM” or “daily at 8 PM”, India time.';
-    const daily=/daily|every day|each day/i.test(text);
+  if (command?.type==='time') {
+    const ask=command.ask;
+    if(!ask) return say(user,'askTime');
     const quietStart=j.quiet_start||QUIET_START, quietEnd=j.quiet_end||QUIET_END;
-    if(daily && inQuietHours(time,quietStart,quietEnd)) return 'Daily reminders stay outside your quiet hours ('+quietStart+'–'+quietEnd+' India time). What time outside them works?';
-    // Asking for a time also resumes paused reminders; a one-off time goes through quiet hours once.
-    db.prepare('UPDATE wa_journey SET next_at=?,daily_time=?,is_requested=?,paused=0 WHERE learner=?').run(nextTime(time,now,/tomorrow/i.test(text)),daily?time:j.daily_time,daily?0:1,id);
-    return (daily?'I’ll ask you each day at ':'I’ll send your call link at ')+time+' India time.';
+    if(ask.daily && inQuietHours(ask.clock,quietStart,quietEnd)) return say(user,'dailyQuiet',quietStart,quietEnd);
+    // A one-off time is sent even inside quiet hours, once, and doesn't count toward the daily limit.
+    db.prepare('UPDATE wa_journey SET next_at=?,daily_time=?,is_requested=? WHERE learner=?')
+      .run(ask.daily?null:ask.at,ask.daily?ask.clock:j.daily_time,ask.daily?0:1,id);
+    if(ask.daily) db.prepare('UPDATE users SET call_time=? WHERE id=?').run(ask.clock,id);
+    return say(user,'scheduled',ask);
   }
-  if(/^(yes|sure|ok(?:ay)?|call\b|start\b|ready\b|haan|हाँ|हां|कॉल)/i.test(text)) return invitation(id,now);
-  return 'Ready to practise? Say “call me now”, “later”, or “daily at 8 PM”.';
+  if (command?.type==='later') {
+    db.prepare('UPDATE wa_journey SET next_at=NULL,is_requested=0 WHERE learner=?').run(id);
+    return say(user,'later');
+  }
+  if (command?.type==='now') return invitation(id,now);
+  return say(user,'nudge');
 }
 export const journeyReply=db.transaction((id,raw,voice,now=Date.now())=>{
   const j=db.prepare('SELECT * FROM wa_journey WHERE learner=?').get(id);
   if(!j) return null;
   const text=String(raw||'').trim().slice(0,2000);
   const reply=respond({...j,voice},text,now);
-  if(['goal','goal_after_date','deadline'].includes(j.stage)) messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
+  logOutbound(id,'reply','learner_message',{now});
+  if(['goal','goal_after_date','deadline'].includes(j.stage) && checkGuardrails(text).type!=='crisis') messages.add({userId:id,role:'user',text,meta:{voice,typed:!voice,channel:'whatsapp'}});
   return reply;
 });
-// Offers on WhatsApp, both unprompted (so never while paused, in quiet hours, or after
-// today's unprompted message): the trial-ended message and the renewal reminder 2 days
-// before a plan ends. Prepaid plans only: these quote the next plan, nothing renews itself.
-const shortDate=date=>new Date(date+'T12:00:00+05:30').toLocaleDateString('en-IN',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
-function unpromptedOk(j,now) {
-  const clock=new Date(now+indiaOffset).toISOString().slice(11,16);
-  return !j.paused && j.last_prompt!==indiaDate(now) && !inQuietHours(clock,j.quiet_start||QUIET_START,j.quiet_end||QUIET_END);
-}
-function sendOffer(j,text,set,now) {
-  db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'offer',?,?)").run(j.phone,text,now,now+day);
-  db.prepare('UPDATE wa_journey SET last_prompt=?,'+set+' WHERE learner=?').run(indiaDate(now),j.key ?? 1,j.learner);
-}
-export function queueOffers(now=Date.now()) {
-  const renewals=db.prepare(`SELECT j.*,e.phone,p.id plan_id,p.ends_at FROM wa_journey j JOIN enrollments e ON e.learner=j.learner
-    JOIN minute_plans p ON p.id=(SELECT max(id) FROM minute_plans WHERE user_id=j.learner)
-    WHERE p.kind='plan' AND p.ends_at>? AND p.ends_at<=? AND coalesce(j.renewal_for,'')!=(p.id||':'||p.ends_at) AND j.paused=0 LIMIT 25`)
-    .all(now,now+2*day);
-  for(const j of renewals) {
-    if(!unpromptedOk(j,now)) continue;
-    const user=users.get(j.learner);
-    const lastDay=indiaDate(j.ends_at-1);
-    // A deadline after this plan ends gets a deadline plan; otherwise the 30-day plan.
-    const q=quotePlans(user.deadline_date && user.deadline_date>lastDay ? user : {...user,deadline_date:null},now);
-    const p=q.plans.find(x=>x.id===q.recommended);
-    sendOffer({...j,key:j.plan_id+':'+j.ends_at},'Your Kiki plan ends on '+shortDate(lastDay)+'. Want to keep going? '+p.label+': '+p.days+' days · '+p.minutesPerDay+
-      ' min a day · ₹'+p.priceInr+'. It’s a one-time payment, nothing renews by itself: '+dashboardLink(j.learner,'#plans'),'renewal_for=?',now);
-  }
-  const trials=db.prepare(`SELECT j.*,e.phone FROM wa_journey j JOIN enrollments e ON e.learner=j.learner
-    WHERE j.trial_notice=0 AND j.paused=0 AND NOT EXISTS (SELECT 1 FROM minute_plans p WHERE p.user_id=j.learner)
-    AND EXISTS (SELECT 1 FROM calls c JOIN call_minutes m ON m.call_id=c.id WHERE c.user_id=j.learner AND c.ended_at IS NOT NULL)
-    AND ((SELECT count(*) FROM call_minutes m WHERE m.user_id=j.learner AND m.plan_id IS NULL)>=?
-      OR (SELECT min(c.started_at) FROM calls c JOIN call_minutes m ON m.call_id=c.id WHERE c.user_id=j.learner)<?) LIMIT 25`)
-    .all(allowance({id:''},now).trialLimit,new Date(now-7*day).toISOString());
-  for(const j of trials) {
-    if(!unpromptedOk(j,now)) continue;
-    const reason=allowance(users.get(j.learner),now).reason;
-    if(reason!=='trial_used' && reason!=='trial_expired') continue;
-    sendOffer(j,'Your free trial is complete 🎉 Here’s how you can keep practising every day: '+dashboardLink(j.learner,'#plans'),'trial_notice=?',now);
-  }
-}
-let lastOffers=0;
+// Times the learner asked for go out at that time, even in quiet hours, and don't count toward
+// the daily limit. Everything unprompted is planned in services/messaging.js (planUnprompted),
+// at most once a minute.
+export const queueOffers = planUnprompted;
+let lastPlan=0;
 export function queueDue(now) {
-  if(Math.abs(now-lastOffers)>=60000) { lastOffers=now; queueOffers(now); }
-  const rows=db.prepare(`SELECT j.*,e.phone FROM wa_journey j JOIN enrollments e ON e.learner=j.learner WHERE next_at<=? LIMIT 25`).all(now);
+  const rows=db.prepare(`SELECT j.* FROM wa_journey j JOIN enrollments e ON e.learner=j.learner WHERE j.is_requested=1 AND j.next_at<=? LIMIT 25`).all(now);
   for(const j of rows) {
-    const date=indiaDate(now);
-    const clock=new Date(now+indiaOffset).toISOString().slice(11,16);
-    // A time the learner asked for always goes out. Anything unprompted: never while paused,
-    // never in quiet hours, at most once a day.
-    const unprompted=!j.is_requested;
-    const allowed=!unprompted || (!j.paused && j.last_prompt!==date && !inQuietHours(clock,j.quiet_start||QUIET_START,j.quiet_end||QUIET_END));
-    if(now-j.next_at<15*60000 && allowed) {
-      const user=users.get(j.learner);
-      const text=!j.is_requested && !allowance(user,now).reason
-        ? 'Ready to practise for '+({job:'your interview',study:'your studies',abroad:'life abroad',personal:'everyday conversations'}[user.goal_category] || 'your goal')+'? Say “call” when you’re ready.'
-        :invitation(j.learner,now);
-      db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'prompt',?,?)").run(j.phone,text,now,now+15*60000);
-      if(unprompted) j.last_prompt=date;
-    }
-    db.prepare('UPDATE wa_journey SET next_at=?,last_prompt=?,is_requested=0 WHERE learner=?').run(j.daily_time?nextTime(j.daily_time,now):null,j.last_prompt,j.learner);
+    if(now-j.next_at<rules.requestedWindowMs)
+      queueNote(j.learner,invitation(j.learner,now),'prompt',{kind:'requested_time',reason:'learner_asked',now,ttl:rules.requestedWindowMs});
+    db.prepare('UPDATE wa_journey SET next_at=NULL,is_requested=0 WHERE learner=?').run(j.learner);
   }
+  if(Math.abs(now-lastPlan)>=60000) { lastPlan=now; planUnprompted(now); }
 }
 
 export function queuePracticeRecap(user, call, recap, seconds) {
@@ -251,18 +210,19 @@ export function queuePracticeRecap(user, call, recap, seconds) {
   if(!j || messages.listCall(call.id,1000).some(m=>m.meta?.special==='crisis')) return;
   db.prepare('INSERT OR IGNORE INTO plans(user_id,page_token,created_at) VALUES(?,?,?)').run(user.id,randomBytes(24).toString('hex'),call.started_at);
   const bank=allowance(user);
-  const left=bank.mode==='paid'?bank.balanceSeconds:bank.trialCallsLeft*bank.trialSeconds;
+  const left=minutesLeft(user).minutes; // the same number as the call page and /me
   const lines=['Practice complete · '+Math.floor(seconds/60)+'m '+seconds%60+'s.'];
   if(recap?.phrases?.[0]) lines.push('You practised: “'+recap.phrases[0]+'”.');
   if(recap?.newWords?.[0]) lines.push('New phrase: '+recap.newWords[0]+'.');
   const trialOver=bank.mode==='trial' && (bank.reason==='trial_used' || bank.reason==='trial_expired');
   if(trialOver) {
     // This is the one trial-ended message: it links straight to the plan card.
-    lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+dashboardLink(user.id,'#plans'));
+    lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+link('me','#plans'));
     db.prepare('UPDATE wa_journey SET trial_notice=1 WHERE learner=?').run(user.id);
-  } else lines.push(Math.floor(left/60)+' practice minutes left.','Your dashboard (scores, plan, minutes): '+dashboardLink(user.id));
+  } else lines.push(left+' practice minutes left.','Your dashboard (scores, plan, minutes): '+link('me'));
   lines.push('Want a daily invitation? Reply with a time, like “daily at 8 PM”.');
-  db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'recap',?,?)").run(j.phone,lines.join('\n'),Date.now(),Date.now()+day);
+  // A recap answers the learner's own call: logged, never counted as unprompted.
+  queueNote(user.id,lines.join('\n'),'recap',{reason:'after_call'});
 }
 
 // Call settings for the dashboard, or null if this learner has no WhatsApp reminders.
@@ -277,10 +237,10 @@ export const saveJourneySettings=db.transaction((id,{dailyTime,quietStart,quietE
   if(!j) return false;
   const next={daily_time:dailyTime===undefined?j.daily_time:dailyTime,quiet_start:quietStart??j.quiet_start,
     quiet_end:quietEnd??j.quiet_end,paused:paused===undefined?j.paused:paused?1:0};
-  const nextAt=j.is_requested&&j.next_at?j.next_at:next.daily_time?nextTime(next.daily_time,now):null;
+  const nextAt=j.is_requested&&j.next_at?j.next_at:null;
   db.prepare('UPDATE wa_journey SET daily_time=?,quiet_start=?,quiet_end=?,paused=?,next_at=? WHERE learner=?')
     .run(next.daily_time,next.quiet_start,next.quiet_end,next.paused,nextAt,id);
-  if(next.paused) db.prepare("DELETE FROM outbound_notes WHERE type='prompt' AND phone IN (SELECT phone FROM enrollments WHERE learner=?)").run(id);
+  if(next.paused) db.prepare("DELETE FROM outbound_notes WHERE type IN ('prompt','offer') AND phone IN (SELECT phone FROM enrollments WHERE learner=?)").run(id);
   return true;
 });
 
@@ -289,12 +249,12 @@ export const saveJourneySettings=db.transaction((id,{dailyTime,quietStart,quietE
 export function queueLearnerNote(id, text, type='note', now=Date.now()) {
   const enrolled=db.prepare('SELECT phone FROM enrollments WHERE learner=?').get(id);
   if(enrolled) {
-    db.prepare('INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,?,?,?)').run(enrolled.phone,text,type,now,now+day);
-    return true;
+    return queueNote(id,text,type,{now});
   }
   const exists=t=>db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
   if(exists('wa_learners') && exists('wa_outbox') && db.prepare('SELECT 1 FROM wa_learners WHERE learner=?').get(id)) {
     db.prepare('INSERT INTO wa_outbox(learner,payload,available,expires) VALUES(?,?,?,?)').run(id,JSON.stringify({text}),now,now+day);
+    logOutbound(id,type,type,{now});
     return true;
   }
   return false;

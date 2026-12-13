@@ -112,15 +112,17 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(data.goal,session.user.goal_text);
     await worker('delivered',{...recap,learner:id});
     assert.equal((await worker('claim')).job,null);
-    const now=Date.parse('2026-12-13T08:00:00+05:30');
-    assert.match(journeyReply(id,'daily at 8 PM',false,now),/20:00/);
-    const scheduled=Date.parse('2026-12-13T20:00:00+05:30');
-    queueDue(scheduled); queueDue(scheduled);
+    // Tomorrow (India time): the learner has not practised yet that day.
+    const tomorrow=new Date(Date.now()+19800000+86400000).toISOString().slice(0,10);
+    const at=clock=>Date.parse(tomorrow+'T'+clock+':00+05:30');
+    const now=at('08:00');
+    assert.equal(journeyReply(id,'daily at 8 PM',false,now),'Done, every day at 8 PM ⏰');
+    queueDue(at('20:00')); queueDue(at('20:00'));
     assert.equal(db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt'").get().n,1);
-    journeyReply(id,'stop',false,scheduled);
+    assert.equal(journeyReply(id,'stop',false,at('20:00')),'Okay, I’ll stay quiet. Message me anytime 🙂');
     assert.equal(db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt'").get().n,0);
-    assert.match(journeyReply(id,'tomorrow at 6 AM',true,now),/06:00/);
-    queueDue(Date.parse('2026-12-14T06:00:00+05:30'));
-    assert.match(db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload,/#join=/);
+    assert.equal(journeyReply(id,'tomorrow at 6 AM',true,now),'Done, 6 AM tomorrow ⏰');
+    queueDue(at('06:00')+86400000);
+    assert.match(db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload,/\{\{link:call\}\}/);
   } finally {await new Promise(r=>server.close(r));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

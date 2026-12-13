@@ -30,7 +30,7 @@ export function deliverSignups(sock, resolveLearner) {
         const learner = await resolveLearner(account.jid);
         let content = {text:job.payload};
         if (job.type === 'code') {
-          content = {text:`Your Kiki sign-in code is ${job.payload}. It expires in 10 minutes. Only enter it on the Kiki page you opened.`};
+          content = {text:`Your Kiki sign-in code is ${job.payload}. ${job.validMinutes ? `It expires in ${job.validMinutes} minutes.` : 'It expires soon.'} Only enter it on the Kiki page you opened.`};
         } else if (job.type === 'voice') {
           try {
             content = {audio:await opus(await api('tts',{text:job.payload})),ptt:true,mimetype:'audio/ogg; codecs=opus'};
@@ -77,4 +77,36 @@ export function deliverOutbox(sock, jidFor) {
   }
   poll();
   return () => { active = false; clearTimeout(timer); };
+}
+
+// "Delete my data" on the worker: claim a deleted learner's id, wipe this worker's rows for
+// it (the chat it last wrote from, its phone alias, the message ids already handled), confirm.
+export async function forgetOnce({ request, forget }) {
+  const { job } = await request('forget/claim', {});
+  if (!job) return false;
+  forget(job.learner);
+  await request('forget/done', { id: job.id, lease: job.lease });
+  return true;
+}
+
+export function forgetLearners(forget) {
+  const key = process.env.KIKI_WORKER_TOKEN;
+  if (!key) return () => {};
+  const request = workerRequest(key);
+  let active = true, timer;
+  async function poll() {
+    let delay = 10000;
+    try { if (active && await forgetOnce({ request, forget })) delay = 200; }
+    catch { console.warn('Data deletion delayed; it will retry.'); }
+    finally { if (active) timer = setTimeout(poll, delay); }
+  }
+  poll();
+  return () => { active = false; clearTimeout(timer); };
+}
+
+// The worker's own rows about one learner.
+export function forgetIn(db, learner) {
+  db.exec('CREATE TABLE IF NOT EXISTS peer_alias (phone TEXT PRIMARY KEY, learner TEXT NOT NULL)');
+  for (const sql of ['DELETE FROM learner_chat WHERE learner=?', 'DELETE FROM peer_alias WHERE learner=?', 'DELETE FROM handled WHERE peer=?'])
+    db.prepare(sql).run(learner);
 }

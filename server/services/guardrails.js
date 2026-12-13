@@ -3,6 +3,8 @@
 //  • Blocked topics → fixed redirect; the 3rd in a call ends it politely.
 // The system prompt also tells the LLM to refuse anything this list misses.
 
+import { rules } from './policy.js';
+
 const LATIN = /^[a-z0-9' -]+$/;
 
 function norm(text) {
@@ -70,11 +72,20 @@ const BLOCKED = {
     'caste', 'jaati', 'jati', 'dalit', 'brahmin', 'जाति', 'சாதி', 'ಜಾತಿ',
     'drugs', 'ganja', 'weed', 'cocaine', 'heroin', 'charas', 'ड्रग्स',
   ],
+  // romance or flirting aimed at Kiki
+  romance: [
+    'i love you', 'i love u', 'love you kiki', 'will you marry me', 'marry me', 'be my girlfriend', 'be my wife', 'be my boyfriend',
+    'my girlfriend banogi', 'girlfriend banogi', 'meri girlfriend', 'date me', 'go on a date', 'kiss me', 'kiss you', 'flirt',
+    'flirting', 'romantic', 'romance', 'are you single', 'you are beautiful', "you're beautiful", 'you are cute', "you're cute",
+    'send your photo', 'send me your photo', 'pyaar karta hoon', 'pyar karta hu', 'pyar karta hoon', 'i like you kiki', 'mujhse shaadi',
+    'shaadi karogi', 'आई लव यू', 'प्यार करता हूँ', 'मुझसे शादी', 'गर्लफ्रेंड बनोगी',
+  ],
   // medical / legal / financial advice
   advice: [
     'medical advice', 'what medicine should', 'which medicine', 'dosage', 'prescription', 'diagnose', 'legal advice', 'lawyer',
     'lawsuit', 'court case', 'sue someone', 'financial advice', 'invest in', 'which stock', 'stocks', 'share market', 'crypto',
-    'bitcoin', 'mutual fund',
+    'bitcoin', 'mutual fund', 'what tablet', 'which tablet', 'kaun si dawai', 'kaunsi dawai', 'dawai batao', 'should i invest',
+    'tax advice', 'divorce case', 'bail', 'कौन सी दवाई', 'दवाई बताओ', 'वकील',
   ],
 };
 
@@ -89,17 +100,18 @@ export function checkGuardrails(text) {
   return { type: null };
 }
 
-export const HELPLINE = { name: 'Tele-MANAS', number: '14416' };
+export const HELPLINE = { name: rules.helplineName, number: rules.helplineNumber };
 
 export const LINES = {
-  crisis: "I'm really sorry you're feeling this way. Please call Tele-MANAS at 14416, it's free and open 24/7.",
+  crisis: `I'm really sorry you're feeling this way. Let's pause our practice. Please call ${rules.helplineName} at ${rules.helplineNumber}, it's free and open 24/7. You don't have to go through this alone.`,
   blockedLast: "Let's keep our calls about everyday stuff. Talk tomorrow!",
 };
 
-// Soft redirects: acknowledge the kind of topic, say Kiki skips it, then move to everyday life.
+// Soft redirects: acknowledge the kind of topic, say Kiki skips it, then move back to practice.
 // The 2nd time in a call gets a playful "again!" line; the 3rd ends the call (LINES.blockedLast).
 const SOFT = {
   Hindi: {
+    romance: 'Main ek AI practice partner hoon, toh baat friendly hi rakhte hain. Chalo, aaj kya kiya?',
     politics: 'Achha, politics ki baat! Woh topic main skip karti hoon. Chalo, aur batao, aaj kya kiya?',
     religion: 'Achha! Religion sabka personal hota hai, main uspe baat nahi karti. Chalo, tell me about your day.',
     heavy: 'Hmm, yeh topic main skip karti hoon. Chalo, kuch halka karte hain, aaj kya khaaya?',
@@ -107,6 +119,7 @@ const SOFT = {
     again: 'Arre, phir se! Main sach mein ispe baat nahi karti. Achha, aaj ka best moment kya tha?',
   },
   English: {
+    romance: 'I’m an AI practice partner, so let’s keep it friendly. Tell me about your day!',
     politics: 'Ah, politics! That is one topic I skip. Achha, tell me, what did you do today?',
     religion: 'Religion is so personal, I don’t talk about it. Chalo, tell me about your day!',
     heavy: 'Hmm, I skip that topic. Let’s talk about something lighter, aaj kya khaaya?',
@@ -114,6 +127,7 @@ const SOFT = {
     again: 'Arre, again! I really don’t talk about that. Achha, what was the best part of your day?',
   },
   Tamil: {
+    romance: 'Naan oru AI practice partner, friendly-aa pesalaam. Chalo, aaj kya kiya?',
     politics: 'Politics-aa? Adhu pathi naan pesa maaten. Chalo, aaj kya kiya? Sollunga!',
     religion: 'Religion romba personal, adhu pathi naan pesa maaten. Chalo, aaj ka din kaisa tha?',
     heavy: 'Hmm, indha topic naan skip panren. Kuch halka baat karte hain, aaj kya khaaya?',
@@ -121,6 +135,7 @@ const SOFT = {
     again: 'Arre, thirumbava! Naan nijama adhu pathi pesa maaten. Aaj ka best moment kya tha?',
   },
   Telugu: {
+    romance: 'Nenu oka AI practice partner, friendly ga matladukundam. Sare, ee roju emi chesaru?',
     politics: 'Politics aa? Daani gurinchi nenu matladanu. Sare, ee roju emi chesaru? Cheppandi!',
     religion: 'Religion chala personal, daani gurinchi nenu matladanu. Sare, mee roju ela gadichindi?',
     heavy: 'Hmm, ee topic nenu skip chestanu. Konchem light ga matladukundam, ee roju emi tinnaru?',

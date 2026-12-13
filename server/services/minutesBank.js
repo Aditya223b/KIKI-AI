@@ -8,8 +8,8 @@
 // A top-up bought in the 7 days after the trial ends, with no plan, lives on a "topup" row
 // (minutes_per_day 0) that ends with that grace window.
 // Legacy plans (minutes_per_day NULL) keep the standard daily cap, KIKI_DAILY_MINUTES.
-import { readFileSync } from 'node:fs';
 import { db } from '../db.js';
+import { rules } from './policy.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS minute_plans(
@@ -32,14 +32,13 @@ db.exec(`
   if (!has('minute_credits', 'kind')) db.exec("ALTER TABLE minute_credits ADD COLUMN kind TEXT NOT NULL DEFAULT 'plan'");
 }
 
-const trialConfig = JSON.parse(readFileSync(new URL('../config/pricing.json', import.meta.url), 'utf8')).trial || {};
 function setting(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
 const dayMs = 86400000,
   indiaOffset = 19800000;
-export const TOPUP_GRACE_MS = 7 * dayMs;
+export const TOPUP_GRACE_MS = rules.topupGraceMs;
 function dayBounds(now) {
   const day = Math.floor((now + indiaOffset) / dayMs);
   return {
@@ -49,13 +48,14 @@ function dayBounds(now) {
   };
 }
 
-// The limits allowance() applies. Env settings override pricing.json's trial.
+// The limits allowance() applies, from policies.json and pricing.json's trial. An operator can
+// still override them with the KIKI_* settings (for a test deployment); nothing else types them.
 export function bankLimits() {
   return {
-    dailyMinutes: setting('KIKI_DAILY_MINUTES', 30),
-    trialCalls: setting('KIKI_TRIAL_CALLS', trialConfig.calls || 2),
-    trialMinutes: setting('KIKI_TRIAL_MINUTES', trialConfig.minutesPerCall || 5),
-    trialDays: setting('KIKI_TRIAL_DAYS', 7),
+    dailyMinutes: setting('KIKI_DAILY_MINUTES', rules.trialDailyMinutes),
+    trialCalls: setting('KIKI_TRIAL_CALLS', rules.trialCalls),
+    trialMinutes: setting('KIKI_TRIAL_MINUTES', rules.trialMinutesPerCall),
+    trialDays: setting('KIKI_TRIAL_DAYS', rules.trialDays),
   };
 }
 
@@ -125,8 +125,9 @@ export function allowance(user, now = Date.now()) {
   if (expiry !== null && expiry - now < 1000) reason = plan ? 'plan_expired' : 'trial_expired';
   else if (plan ? balance === 0 : trialLeft === 0) reason = plan ? 'balance_empty' : 'trial_used';
   else if (!dailyLeft) reason = 'daily_cap';
+  // A call may run for whatever is left today: the daily cap minus today's use, plus top-ups.
   const maxSeconds = Math.min(
-    plan ? (user.preferred_minutes || 5) * 60 : trialSeconds,
+    plan ? Infinity : trialSeconds,
     plan ? balance : trialSeconds,
     dailyLeft,
     Math.floor((Math.min(expiry ?? Infinity, today.end) - now) / 1000),
@@ -183,8 +184,8 @@ export function reserve(userId, callId, seconds, now) {
     dayBounds(now).date,
   );
 }
-export function settle(call) {
-  const elapsed = Math.max(0, Math.floor((Date.parse(call.ended_at) - Date.parse(call.started_at)) / 1000));
+export function settle(call, { free = false } = {}) {
+  const elapsed = free ? 0 : Math.max(0, Math.floor((Date.parse(call.ended_at) - Date.parse(call.started_at)) / 1000));
   db.prepare('UPDATE call_minutes SET seconds_used=min(seconds_limit,?) WHERE call_id=? AND seconds_used IS NULL').run(elapsed, call.id);
 }
 
@@ -225,3 +226,13 @@ export const grantMinutes = db.transaction((userId, minutes, endsAt, reference, 
     };
   db.prepare('INSERT INTO minute_credits(reference,plan_id,seconds,kind) VALUES(?,?,?,?)').run(reference, plan.id, minutes * 60, kind);
 });
+
+// "Minutes left", the one number the WhatsApp recap, the call page and /me all show:
+// the trial's remaining calls × minutes per call, or the plan's plan + top-up balance.
+export const leftSeconds = (bank) => (bank.mode === 'trial' ? bank.trialCallsLeft * bank.trialSeconds : bank.balanceSeconds);
+export const wholeMinutes = (seconds) => Math.floor(seconds / 60);
+export function minutesLeft(user, now = Date.now()) {
+  const bank = allowance(user, now);
+  const seconds = leftSeconds(bank);
+  return { seconds, minutes: wholeMinutes(seconds), mode: bank.mode, reason: bank.reason };
+}

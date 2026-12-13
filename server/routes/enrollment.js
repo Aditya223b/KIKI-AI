@@ -4,6 +4,11 @@ import { joinJourney, intro, journeyReply, redeem, queueDue } from '../services/
 import { finishExpired } from '../services/finishCall.js';
 import { recordSource } from '../services/source.js';
 import { db, users } from '../db.js';
+import { rules } from '../services/policy.js';
+import { setSessionCookie } from '../services/cookies.js';
+import { renderLinks } from '../services/callLink.js';
+import { logOutbound } from '../services/messaging.js';
+import '../services/learnerAccount.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -22,6 +27,22 @@ db.exec(`
     challenge TEXT, available INTEGER NOT NULL, expires INTEGER NOT NULL, lease TEXT
   );
 `);
+// Wrong sign-in codes per phone: policies.json's otpMaxWrong wrong codes lock that phone for otpLockMinutes.
+db.exec('CREATE TABLE IF NOT EXISTS otp_locks (phone TEXT PRIMARY KEY, wrong INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL, locked_until INTEGER)');
+const lockedUntil = (phone, now) => db.prepare('SELECT locked_until FROM otp_locks WHERE phone=? AND locked_until>?').get(phone, now)?.locked_until || 0;
+const lockedReply = { error: 'Too many wrong codes. Try again in ' + rules.otpLockMinutes + ' minutes.' };
+// One more wrong code for this phone; returns true once the phone is locked.
+const wrongCode = db.transaction((phone, now) => {
+  const row = db.prepare('SELECT * FROM otp_locks WHERE phone=?').get(phone);
+  const wrong = row && now - row.since < rules.otpLockMs && !(row.locked_until > 0 && row.locked_until <= now) ? row.wrong + 1 : 1;
+  const locked = wrong >= rules.otpMaxWrong;
+  db.prepare(`INSERT INTO otp_locks(phone,wrong,since,locked_until) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET
+    wrong=excluded.wrong, since=CASE WHEN excluded.wrong=1 THEN excluded.since ELSE otp_locks.since END, locked_until=excluded.locked_until`)
+    .run(phone, locked ? 0 : wrong, now, locked ? now + rules.otpLockMs : null);
+  // A lock also retires every open code for that phone.
+  if (locked) db.prepare('UPDATE login_attempts SET guesses=? WHERE phone=?').run(rules.otpMaxWrong, phone);
+  return locked;
+});
 if (!db.prepare('PRAGMA table_info(login_attempts)').all().some(c=>c.name==='entry_code'))
   db.exec('ALTER TABLE login_attempts ADD COLUMN entry_code TEXT');
 db.exec('CREATE TABLE IF NOT EXISTS whatsapp_contact (id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT NOT NULL)');
@@ -32,8 +53,9 @@ function chatUrl() {
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('hex');
 const minute = 60000;
-const ttl = 10 * minute;
-const sessionAge = 30 * 86400000;
+const ttl = rules.otpValidMs;
+const hourMs = 60 * minute;
+const sessionAge = rules.sessionMs;
 const enqueue = db.prepare('INSERT INTO outbound_notes(phone,payload,type,challenge,available,expires) VALUES (?,?,?,?,?,?)');
 const cookie = req => /(?:^|;\s*)kiki_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 export function session(req) {
@@ -59,10 +81,12 @@ enrollment.post('/start', (req,res) => {
   db.prepare('DELETE FROM login_attempts WHERE created<?').run(now-86400000);
   db.prepare('DELETE FROM login_sessions WHERE expires<=?').run(now);
   db.prepare('DELETE FROM outbound_notes WHERE expires<=?').run(now);
-  if (db.prepare('SELECT count(*) n FROM login_attempts WHERE phone=? AND created>?').get(phone,now-3600000).n >= 3 ||
-      db.prepare('SELECT count(*) n FROM login_attempts WHERE source=? AND created>?').get(source,now-3600000).n >= 20)
+  if (lockedUntil(phone,now)) return res.status(429).json(lockedReply);
+  if (db.prepare('SELECT count(*) n FROM login_attempts WHERE phone=? AND created>?').get(phone,now-hourMs).n >= rules.otpPerPhonePerHour ||
+      db.prepare('SELECT count(*) n FROM login_attempts WHERE source=? AND created>?').get(source,now-hourMs).n >= rules.otpPerIpPerHour)
     return res.status(429).json({error:'Too many code requests. Try again in an hour.'});
-  const id = token(), code = String(randomInt(100000,1000000));
+  // The code is stored only as a hash. Every number gets the same answer, registered or not.
+  const id = token(), code = String(randomInt(10 ** (rules.otpDigits - 1), 10 ** rules.otpDigits));
   db.transaction(() => {
     db.prepare('INSERT INTO login_attempts(id,phone,source,created,digest,entry_code) VALUES(?,?,?,?,?,?)').run(id,phone,source,now,hash(id+code),String(req.body.src || '').slice(0,50));
     enqueue.run(phone,code,'code',id,now,now+ttl);
@@ -71,17 +95,22 @@ enrollment.post('/start', (req,res) => {
 });
 enrollment.post('/verify', (req,res) => {
   const {challenge,code} = req.body;
-  if (typeof challenge !== 'string' || !/^\d{6}$/.test(String(code))) return res.sendStatus(400);
+  if (typeof challenge !== 'string' || !new RegExp('^\\d{'+rules.otpDigits+'}$').test(String(code))) return res.sendStatus(400);
   const now = Date.now();
-  const attempt = db.prepare('SELECT * FROM login_attempts WHERE id=? AND created>? AND guesses<5').get(challenge,now-ttl);
+  const attempt = db.prepare('SELECT * FROM login_attempts WHERE id=? AND created>?').get(challenge,now-ttl);
   const denied = () => res.status(401).json({error:'Check your code or request a new one.'});
   if (!attempt) return denied();
-  if (!attempt.learner) return res.status(409).json({error:'Connecting your WhatsApp profile. Please try again in a moment.'});
+  if (lockedUntil(attempt.phone,now)) return res.status(429).json(lockedReply);
+  if (attempt.guesses >= rules.otpMaxWrong) return denied();
+  // Not delivered yet (or the number has no WhatsApp): the same answer as a wrong code.
+  if (!attempt.learner) return denied();
   db.prepare('UPDATE login_attempts SET guesses=guesses+1 WHERE id=?').run(challenge);
-  if (attempt.digest.length !== 64 || !timingSafeEqual(Buffer.from(hash(challenge+code)),Buffer.from(attempt.digest))) return denied();
+  if (attempt.digest.length !== 64 || !timingSafeEqual(Buffer.from(hash(challenge+code)),Buffer.from(attempt.digest)))
+    return wrongCode(attempt.phone,now) ? res.status(429).json(lockedReply) : denied();
   const value = token();
   db.transaction(() => {
-    db.prepare('UPDATE login_attempts SET guesses=5 WHERE id=?').run(challenge);
+    db.prepare('DELETE FROM otp_locks WHERE phone=?').run(attempt.phone);
+    db.prepare('UPDATE login_attempts SET guesses=? WHERE id=?').run(rules.otpMaxWrong,challenge);
     const existing = db.prepare('SELECT learner FROM enrollments WHERE phone=?').get(attempt.phone);
     const id = existing?.learner || attempt.learner;
     if (!existing) {
@@ -95,10 +124,13 @@ enrollment.post('/verify', (req,res) => {
       : stage==='deadline' ? 'Welcome back! Is there a date you’re getting ready for? Send me a voice note, or say “no deadline”.'
       : 'Welcome back! Send me a voice note about why you want to feel more confident speaking English.';
     const pending=db.prepare("SELECT 1 FROM outbound_notes WHERE phone=? AND type='voice' AND expires>?").get(attempt.phone,now);
-    if (!pending) enqueue.run(attempt.phone,greeting,'voice',challenge,now,now+86400000);
+    if (!pending) {
+      enqueue.run(attempt.phone,greeting,'voice',challenge,now,now+86400000);
+      logOutbound(id,'welcome','verified_signup',{now});
+    }
     db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),id,now+sessionAge);
   })();
-  res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true,chatUrl:chatUrl()});
+  setSessionCookie(res,req,'kiki_session',value).json({signedIn:true,chatUrl:chatUrl()});
 });
 
 enrollment.post('/join', (req,res)=>{
@@ -108,8 +140,8 @@ enrollment.post('/join', (req,res)=>{
     if(learner) db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),learner,Date.now()+sessionAge);
     return learner;
   })();
-  if(!id) return res.status(401).json({error:'This link expired or was already opened. Ask Kiki for a new call link.'});
-  res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true});
+  if(!id) return res.status(401).json({error:'This link has expired. Send “call” to Kiki on WhatsApp for a new one.'});
+  setSessionCookie(res,req,'kiki_session',value).json({signedIn:true});
 });
 
 export const workerJobs = Router();
@@ -130,7 +162,7 @@ workerJobs.post('/reply',(req,res)=>{
     if(entry) link.searchParams.set('code',entry[1]);
     line='Hi, I’m Kiki. Verify your WhatsApp number to start English practice: '+link.href;
   }
-  res.json({line});
+  res.json({line:renderLinks(line,id)});
 });
 workerJobs.post('/claim', (req,res) => {
   const sender=req.body?.sender;
@@ -147,6 +179,9 @@ workerJobs.post('/claim', (req,res) => {
     if (!row) return null;
     row.lease = token();
     db.prepare('UPDATE outbound_notes SET available=?, lease=? WHERE id=?').run(now+90000,row.lease,row.id);
+    if (row.type === 'code') row.validMinutes = rules.otpValidMinutes;
+    // Links are made now, at send time, so each lasts the full linkValidMinutes from here.
+    else row.payload = renderLinks(row.payload, db.prepare('SELECT learner FROM enrollments WHERE phone=?').get(row.phone)?.learner, now);
     return row;
   })();
   res.json({job});
@@ -172,12 +207,33 @@ workerJobs.post('/outbox/claim', (_req,res) => {
     if (!row) return null;
     row.lease = token();
     db.prepare('UPDATE wa_outbox SET available=?, lease=? WHERE id=?').run(now+90000,row.lease,row.id);
-    return {id:row.id, lease:row.lease, learner:row.learner, reply:JSON.parse(row.payload)};
+    const reply = JSON.parse(row.payload);
+    if (reply.text) reply.text = renderLinks(reply.text, row.learner, now);
+    return {id:row.id, lease:row.lease, learner:row.learner, reply};
   })();
   res.json({job});
 });
 workerJobs.post('/outbox/delivered', (req,res) => {
   const {id,lease} = req.body || {};
   const gone = db.prepare('DELETE FROM wa_outbox WHERE id=? AND lease=?').run(id,lease).changes;
+  res.sendStatus(gone ? 204 : 409);
+});
+
+// "Delete my data", the worker's half: it claims a deleted learner's id, wipes its own
+// learner_chat, peer_alias and handled rows for it, then confirms, and the id is gone here too.
+workerJobs.post('/forget/claim', (_req,res) => {
+  const now = Date.now();
+  const job = db.transaction(() => {
+    const row = db.prepare('SELECT id,learner FROM wa_forget WHERE available<=? ORDER BY id LIMIT 1').get(now);
+    if (!row) return null;
+    row.lease = token();
+    db.prepare('UPDATE wa_forget SET available=?, lease=? WHERE id=?').run(now+90000,row.lease,row.id);
+    return row;
+  })();
+  res.json({job});
+});
+workerJobs.post('/forget/done', (req,res) => {
+  const {id,lease} = req.body || {};
+  const gone = db.prepare('DELETE FROM wa_forget WHERE id=? AND lease=?').run(id,lease).changes;
   res.sendStatus(gone ? 204 : 409);
 });

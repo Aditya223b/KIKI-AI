@@ -11,6 +11,9 @@ services:
     envVars:
       - key: DATA_DIR
         value: /data
+      # Render terminates HTTPS one proxy hop in front of the app.
+      - key: KIKI_TRUST_PROXY
+        value: "1"
       - key: LLM_PROVIDER
         value: gemini
       # Secrets are entered in the Render dashboard, never committed.

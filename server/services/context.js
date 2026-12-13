@@ -2,6 +2,7 @@ import { db } from '../db.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { dailyLimitReached } from './usage.js';
+import { isSensitive } from './sensitive.js';
 
 // rowid points to the original message, preserving its learner, channel, call and timestamp.
 db.transaction(() => {
@@ -56,7 +57,8 @@ export async function indexNext() {
     db.transaction(()=>{
       for (const item of json.items) {
         if (!/^[a-z0-9_.-]{1,100}$/.test(item?.slot) || typeof item.detail!=='string' || !item.detail.trim() ||
-          typeof item.quote!=='string' || !item.quote.trim() || !job.text.includes(item.quote)) continue;
+          typeof item.quote!=='string' || !item.quote.trim() || !job.text.includes(item.quote) ||
+          isSensitive(item.detail) || isSensitive(item.quote) || isSensitive(item.slot.replace(/[._-]/g,' '))) continue;
         db.prepare('INSERT OR REPLACE INTO context_details VALUES(?,?,?,?)').run(job.id,item.slot,item.detail.slice(0,350),item.quote);
       }
       db.prepare('UPDATE context_jobs SET done=1 WHERE message_id=?').run(job.id);

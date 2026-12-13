@@ -1,9 +1,9 @@
 // What Kiki sells, priced on the server from config/pricing.json. Learners buy practice up to
 // their deadline (prepaid, one-time, no autopay). Prices are never taken from the browser:
 // checkout asks offerFor() at order time and stores the quote on the order.
-import { readFileSync } from 'node:fs';
 
-export const pricing = JSON.parse(readFileSync(new URL('../config/pricing.json', import.meta.url), 'utf8'));
+export { pricingSource as pricing } from './policy.js';
+import { pricingSource as pricing } from './policy.js';
 
 const dayMs = 86400000;
 const indiaDate = (t) => new Date(t + 19800000).toISOString().slice(0, 10);

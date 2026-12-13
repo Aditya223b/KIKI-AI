@@ -23,9 +23,15 @@ import { currentLearner } from '../services/learnerSession.js';
 import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
 import { buildDashboard, SECTIONS } from '../services/dashboard.js';
 import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
-import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
-import { dashboardLink } from '../services/callLink.js';
+import { deleteLearner, exportLearner, policies, phoneDigest } from '../services/learnerAccount.js';
+import { link, linkLifetime } from '../services/callLink.js';
+import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
+import { touchCall } from '../services/mentorCall.js';
+import { logSafety } from '../services/safety.js';
+import { minutesLeft } from '../services/minutesBank.js';
+import { rules } from '../services/policy.js';
+import { setSessionCookie, clearSessionCookies } from '../services/cookies.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -44,7 +50,8 @@ const current=currentLearner;
 function snapshot(user) {
   if (!user) return {step:0};
   const progress = latestProgress(user);
-  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress, allowance:user.mentor_step===6?allowance(user):null};
+  return {step:user.mentor_step, user:publicUser(user), returningCaller:Boolean(progress), progress, allowance:user.mentor_step===6?allowance(user):null,
+    minutesLeft:user.mentor_step===6?minutesLeft(user).minutes:null};
 }
 router.get('/plans/:token',async(req,res,next)=>{
   try {
@@ -70,27 +77,27 @@ router.post('/link',(req,res)=>{
   const id=readCallToken(req.body?.token);
   const learner=id && users.get(id);
   if(!learner || !learner.mentor_step) return res.status(401).json({error:'link_expired'});
-  const key=randomBytes(32).toString('hex'), age=30*86400000;
+  const key=randomBytes(32).toString('hex');
   db.transaction(()=>{
     db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
-    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+rules.sessionMs);
   })();
-  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).clearCookie('kiki_session',{path:'/'}).json(snapshot(learner));
+  setSessionCookie(res,req,'kiki_mentor',key).clearCookie('kiki_session',{path:'/'}).json(snapshot(learner));
 });
 router.post('/begin',(req,res)=>{
   const existing=current(req);
   if(existing) return res.json(snapshot(existing));
   if(req.body.adult!==true) return res.sendStatus(400);
   const source=sourceFor(req.body.src);
-  const id=randomUUID(), key=randomBytes(32).toString('hex'), age=30*86400000;
+  const id=randomUUID(), key=randomBytes(32).toString('hex');
   db.transaction(()=>{
     users.create(id);
     db.prepare('UPDATE users SET mentor_step=1,adult_at=?,source_channel=?,source_code=? WHERE id=?')
       .run(new Date().toISOString(),source.source_channel,source.source_code,id);
     db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
-    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+rules.sessionMs);
   })();
-  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).json(snapshot(users.get(id)));
+  setSessionCookie(res,req,'kiki_mentor',key).json(snapshot(users.get(id)));
 });
 const langs={Hindi:/hindi|हिंदी|हिन्दी/i,English:/english|अंग्रेज़?ी|इंग्लिश/i,Tamil:/tamil|तमिल|தமிழ்/i,Telugu:/telugu|तेलुगु|తెలుగు/i,Other:/other|अन्य/i};
 const categories=['job','personal','study','abroad'];
@@ -109,7 +116,7 @@ async function goalCategory(text,choice) {
 export async function answerStep(u,b){
   const step=u.mentor_step,text=String(b.text||'').trim().slice(0,1500);
   if(b.step!==step || step>5) return [409,snapshot(u)];
-  if(checkGuardrails(text).type==='crisis') return [422,{error:LINES.crisis,crisis:true}];
+  if(checkGuardrails(text).type==='crisis') { logSafety({userId:u.id,channel:'onboarding',kind:'crisis'}); return [422,{error:LINES.crisis,crisis:true}]; }
   let fields={};
   if(step===1){
     const language=Object.keys(langs).find(k=>langs[k].test(text));
@@ -160,16 +167,25 @@ router.post('/login-link',(req,res)=>{
   const now=Date.now(), byPhone=phoneDigest(phone), byIp=digest('ip:'+(req.ip||'local'));
   const limited=db.transaction(()=>{
     db.prepare('DELETE FROM login_link_requests WHERE created<?').run(now-3600000);
-    if(db.prepare('SELECT count(*) n FROM login_link_requests WHERE phone=?').get(byPhone).n>=3 ||
-       db.prepare('SELECT count(*) n FROM login_link_requests WHERE ip=?').get(byIp).n>=20) return true;
+    if(db.prepare('SELECT count(*) n FROM login_link_requests WHERE phone=?').get(byPhone).n>=rules.otpPerPhonePerHour ||
+       db.prepare('SELECT count(*) n FROM login_link_requests WHERE ip=?').get(byIp).n>=rules.otpPerIpPerHour) return true;
     db.prepare('INSERT INTO login_link_requests VALUES(?,?,?)').run(byPhone,byIp,now);
     const learner=db.prepare('SELECT e.learner FROM enrollments e JOIN users u ON u.id=e.learner WHERE e.phone=? AND u.mentor_step>0').get(phone)?.learner;
-    if(learner) db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'link',?,?)")
-      .run(phone,'Here is your private Kiki dashboard link. It works for one hour: '+dashboardLink(learner),now,now+15*60000);
+    if(learner) queueNote(learner,'Here is your private Kiki dashboard link. It works for '+linkLifetime()+': '+link('me'),'link',
+      {kind:'login_link',reason:'learner_asked',now,ttl:rules.requestedWindowMs});
     return false;
   })();
   if(limited) return res.status(429).json({error:'Too many requests. Try again in an hour.'});
   res.status(202).json(linkReply);
+});
+// "Log out" on /me: ends this browser's session (either cookie) and clears both cookies.
+router.post('/logout',(req,res)=>{
+  const cookies=req.headers.cookie||'';
+  const mentor=/(?:^|;\s*)kiki_mentor=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+  const wa=/(?:^|;\s*)kiki_session=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+  if(mentor) db.prepare('DELETE FROM mentor_sessions WHERE digest=?').run(digest(mentor));
+  if(wa) db.prepare('DELETE FROM login_sessions WHERE digest=?').run(digest(wa));
+  clearSessionCookies(res).sendStatus(204);
 });
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
 // The learner's dashboard. Each section is built on its own; see services/dashboard.js.
@@ -206,7 +222,13 @@ router.patch('/settings',(req,res)=>{
 // "Delete my data": every row about this learner, in one transaction, then sign out.
 router.delete('/me',(req,res)=>{
   deleteLearner(req.mentor.id);
-  res.clearCookie('kiki_mentor',{path:'/'}).clearCookie('kiki_session',{path:'/'}).sendStatus(204);
+  clearSessionCookies(res).sendStatus(204);
+});
+// "Download my data": profile, memory map, scores, calls (dates and minutes) and payments.
+router.get('/me/export',(req,res)=>{
+  res.set('Content-Disposition','attachment; filename="kiki-my-data.json"');
+  res.set('Cache-Control','no-store');
+  res.type('application/json').send(JSON.stringify(exportLearner(req.mentor.id,memoryView(req.mentor.id)),null,2));
 });
 router.use('/plans/:token/checkout',checkout);
 // The signed-in learner's own memory map. Never takes a user id from the request.
@@ -231,6 +253,7 @@ router.post(['/call/:id/transcribe','/stt'],express.raw({type:['audio/*','video/
   const live=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id
     WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL AND unixepoch(c.started_at)+m.seconds>?`).get(callId,req.mentor.id,Date.now()/1000);
   if(!live) return res.sendStatus(409);
+  touchCall(callId);
   if(!Buffer.isBuffer(req.body)||!req.body.length) return res.sendStatus(415);
   const key=process.env.SARVAM_API_KEY?.trim();
   if(!key || transcribing.has(callId)) return res.sendStatus(503);
@@ -257,6 +280,15 @@ router.use((req,res,next)=>{
 // without dictation, some Android browsers): the call screen records each turn and sends it
 // here. Only during the learner's own open call, and only when Sarvam is configured.
 router.get('/stt',(req,res)=>res.sendStatus(config.sarvam.enabled?204:503));
+// Heartbeat from an open call screen. A call with no turn and no heartbeat for
+// callIdleCloseSeconds is closed by the server (services/callWatch.js).
+router.post('/call/:id/alive',(req,res)=>{
+  const open=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL`)
+    .get(Number(req.params.id),req.mentor.id);
+  if(!open) return res.sendStatus(409);
+  touchCall(Number(req.params.id));
+  res.sendStatus(204);
+});
 router.use('/call',call);
 router.use('/turn',(req,res,next)=>req.body.mode==='call'?next():res.sendStatus(400),turn);router.use('/tts',tts);router.use('/status',status);
 export default router;

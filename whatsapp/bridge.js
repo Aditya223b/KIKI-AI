@@ -1,9 +1,4 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { createHmac } from 'node:crypto';
 import ffmpeg from 'ffmpeg-static';
 
@@ -24,22 +19,41 @@ async function transcribeClip(bytes, mime, filename) {
   return (await response.json()).transcript?.trim() || '';
 }
 
+const RATE = 16000, CLIP_SECONDS = 28;
+
+// A WAV file around raw 16-bit mono PCM, built in memory.
+export function wav(pcm) {
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVE', 8);
+  head.write('fmt ', 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(RATE, 24); head.writeUInt32LE(RATE * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36); head.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([head, pcm]);
+}
+
+// Decodes a voice note to 16 kHz mono PCM through ffmpeg's stdin and stdout: no file on disk.
+function decode(bytes) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpeg, ['-v', 'error', '-i', 'pipe:0', '-t', '121', '-vn', '-ac', '1', '-ar', String(RATE),
+      '-f', 's16le', '-c:a', 'pcm_s16le', 'pipe:1'], { stdio: ['pipe', 'pipe', 'ignore'], timeout: 30000 });
+    const chunks = [];
+    child.stdout.on('data', chunk => chunks.push(chunk));
+    child.stdin.on('error', reject);
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error('audio decoding failed')));
+    child.stdin.end(bytes);
+  });
+}
+
+// Audio stays in memory from download to transcript; nothing is written to disk.
 export async function transcribe(bytes, mime, seconds) {
-  if (seconds > 0 && seconds <= 28) return transcribeClip(bytes, mime, 'voice.ogg');
-  // Keep long and duration-less WhatsApp notes within the synchronous API limit.
-  const dir = await mkdtemp(path.join(tmpdir(), 'kiki-stt-'));
-  try {
-    const source = path.join(dir, 'input');
-    await writeFile(source, bytes);
-    await promisify(execFile)(ffmpeg, ['-v','error','-i',source,'-t','121','-vn','-ac','1','-ar','16000',
-      '-c:a','pcm_s16le','-f','segment','-segment_time','28',path.join(dir,'clip-%03d.wav')], {timeout:30000});
-    const clips = (await readdir(dir)).filter(name=>name.endsWith('.wav')).sort();
-    const parts = [];
-    for (const name of clips) parts.push(await transcribeClip(await readFile(path.join(dir,name)), 'audio/wav', name));
-    return parts.filter(Boolean).join(' ');
-  } finally {
-    await rm(dir,{recursive:true,force:true});
-  }
+  if (seconds > 0 && seconds <= CLIP_SECONDS) return transcribeClip(bytes, mime, 'voice.ogg');
+  // Long and duration-less notes are cut into clips within the synchronous API limit.
+  const pcm = await decode(bytes);
+  const step = CLIP_SECONDS * RATE * 2, parts = [];
+  for (let at = 0, n = 0; at < pcm.length; at += step, n++)
+    parts.push(await transcribeClip(wav(pcm.subarray(at, at + step)), 'audio/wav', `clip-${String(n).padStart(3, '0')}.wav`));
+  return parts.filter(Boolean).join(' ');
 }
 
 export function opus(bytes) {
@@ -59,7 +73,9 @@ export function opus(bytes) {
 export async function api(path, body) {
   const base = process.env.KIKI_API_URL || 'http://127.0.0.1:3000';
   const res = await fetch(base + '/api/' + path, {
-    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+    method: 'POST', body: JSON.stringify(body),
+    // The private API checks the worker's token on /api/whatsapp.
+    headers: { 'Content-Type': 'application/json', ...(process.env.KIKI_WORKER_TOKEN ? { Authorization: 'Bearer ' + process.env.KIKI_WORKER_TOKEN } : {}) },
     signal: AbortSignal.timeout(90000),
   });
   if (!res.ok) throw new Error(path + ' HTTP ' + res.status);
