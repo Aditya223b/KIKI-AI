@@ -2,11 +2,11 @@
 // built independently. A section that throws or times out comes back as { ok:false } and the
 // others are unaffected. Fields with no source are null; nothing is made up.
 import { db } from '../db.js';
-import { allowance } from './minutesBank.js';
+import { allowance, topupWindow } from './minutesBank.js';
 import { latestProgress, readPlan } from './mentorPlan.js';
 import { memoryView } from './learnerMemory.js';
 import { journeySettings } from './whatsappJourney.js';
-import { packList, packLabel, recommendedPack } from './packs.js';
+import { quotePlans, planLabel } from './quotes.js';
 import { SCORE_KEYS } from './callScores.js';
 
 const dayMs = 86400000;
@@ -15,11 +15,11 @@ const daysUntil = (date, now) => (date ? Math.round((Date.parse(date) - Date.par
 const mins = (seconds) => Math.floor((seconds || 0) / 60);
 
 // Swappable in tests, so a failing dependency can be simulated.
-export const sources = { allowance, latestProgress, readPlan, memoryView, journeySettings };
+export const sources = { allowance, latestProgress, readPlan, memoryView, journeySettings, quotePlans };
 
 function lastPaidPack(userId) {
   return db
-    .prepare("SELECT option FROM payments WHERE user_id=? AND status='paid' AND option!='topup' ORDER BY created_at DESC LIMIT 1")
+    .prepare("SELECT option FROM payments WHERE user_id=? AND status='paid' AND kind!='topup' AND option NOT IN ('topup','topup20') ORDER BY created_at DESC LIMIT 1")
     .get(userId)?.option;
 }
 
@@ -31,7 +31,7 @@ function status(user, now) {
     name: user.name || null,
     signedUpAt: user.adult_at || user.created_at || null,
     partnerCode: partner?.code || null,
-    planName: bank.mode === 'trial' ? 'Free trial' : pack ? packLabel(pack) : null,
+    planName: bank.mode === 'trial' || bank.planKind === 'topup' ? 'Free trial' : pack ? planLabel(pack) : null,
     goal: user.goal_text || null,
     goalCategory: user.goal_category || null,
     moment: user.moment_text || null,
@@ -53,8 +53,9 @@ function minutes(user, now) {
   return {
     left: mins(trial ? bank.trialCallsLeft * bank.trialSeconds : bank.balanceSeconds),
     usedTotal: mins(used.seconds),
-    rolledOver: null, // the minutes bank does not track rollover separately
-    dailyCap: mins(bank.dailyLimitSeconds),
+    rolledOver: bank.rolledOverSeconds == null ? null : mins(bank.rolledOverSeconds), // null: trial or legacy pack
+    topupLeft: trial ? null : mins(bank.topupSeconds),
+    dailyCap: bank.minutesPerDay ?? mins(bank.dailyLimitSeconds),
     usedToday: mins(bank.todaySeconds),
     packExpiresAt: trial ? null : bank.expiresAt,
     callsTaken: used.calls,
@@ -125,26 +126,48 @@ function progress(user) {
   };
 }
 
-function payments(user, now, planDays, recommendedMinutes) {
-  const bank = sources.allowance(user, now);
-  const receipts = db
+const receiptsFor = (userId) =>
+  db
     .prepare("SELECT * FROM payments WHERE user_id=? AND status IN ('paid','cancelled','failed') ORDER BY created_at DESC LIMIT 20")
-    .all(user.id)
+    .all(userId)
     .map((p) => ({
       date: indiaDate(p.created_at),
-      pack: packLabel(p.option),
+      pack: planLabel(p.option),
       amountInr: p.amount / 100,
       minutes: p.minutes,
       status: p.status,
       paymentId: p.provider_ref || p.id,
     }));
-  const active = bank.mode === 'paid' && bank.expiresAt > now;
+
+// Offers appear only after the first call. The recommended plan leads; the other plan and
+// the top-up (when it can be bought and is useful now) follow.
+function payments(user, now) {
+  const bank = sources.allowance(user, now);
+  const firstCallDone = Boolean(db.prepare('SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id WHERE c.user_id=? AND c.ended_at IS NOT NULL').get(user.id));
+  const active = bank.mode === 'paid' && bank.planKind === 'plan' && bank.expiresAt > now;
   const token = db.prepare('SELECT page_token FROM plans WHERE user_id=?').get(user.id)?.page_token;
+  const q = sources.quotePlans(user, now);
+  const window = topupWindow(user, now);
+  const recommended = q.plans.find((p) => p.id === q.recommended);
   return {
-    recommendedPack: recommendedPack(recommendedMinutes ?? user.preferred_minutes ?? 10, planDays),
-    packs: packList(),
-    receipts,
-    active: active ? { pack: packLabel(lastPaidPack(user.id)), expiresAt: bank.expiresAt } : null,
+    firstCallDone,
+    trial: bank.mode === 'trial' || bank.planKind === 'topup' ? { callsLeft: bank.trialCallsLeft } : null,
+    deadline: q.deadline,
+    goalCategory: user.goal_category || null,
+    recommended: firstCallDone ? recommended : null,
+    other: firstCallDone ? q.plans.find((p) => p !== recommended) : null,
+    topup: { ...q.topup, allowed: window.allowed, show: firstCallDone && window.allowed && (active || Boolean(bank.reason)) },
+    active: active
+      ? {
+          plan: planLabel(lastPaidPack(user.id)),
+          minutesLeft: mins(bank.balanceSeconds),
+          topupMinutesLeft: mins(bank.topupSeconds),
+          minutesPerDay: bank.minutesPerDay,
+          endsOn: indiaDate(bank.expiresAt - 1),
+          expiresAt: bank.expiresAt,
+        }
+      : null,
+    receipts: receiptsFor(user.id),
     checkoutUrl: token ? '/u/' + token + '/pay' : null,
   };
 }
@@ -180,26 +203,16 @@ async function section(name, build) {
   }
 }
 
-// The plan's recommended daily minutes if a plan has been written; never waits for the LLM.
-function savedRecommendedMinutes(userId) {
-  try {
-    return JSON.parse(db.prepare('SELECT json FROM plans WHERE user_id=?').get(userId)?.json || 'null')?.recommendedMinutes ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export const SECTIONS = ['status', 'minutes', 'plan', 'progress', 'payments', 'settings', 'memory'];
 
 // `wanted` limits the sections built (the page asks for the slower plan on its own).
 export async function buildDashboard(user, now = Date.now(), wanted = SECTIONS) {
-  const days = Math.max(1, daysUntil(user.deadline_date, now) ?? user.plan_length_days ?? 7);
   const builders = {
     status: () => status(user, now),
     minutes: () => minutes(user, now),
     plan: () => plan(user, now),
     progress: () => progress(user),
-    payments: () => payments(user, now, days, savedRecommendedMinutes(user.id)),
+    payments: () => payments(user, now),
     settings: () => settings(user),
     memory: () => sources.memoryView(user.id),
   };

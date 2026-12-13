@@ -1,19 +1,23 @@
 import { Router, raw } from 'express';
-import { readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { db, messages, users } from '../db.js';
-import { allowance, grantMinutes } from '../services/minutesBank.js';
+import { allowance, grantMinutes, topupWindow } from '../services/minutesBank.js';
+import { offers as priced, planLabel } from '../services/quotes.js';
+import { queueLearnerNote } from '../services/whatsappJourney.js';
 
-const pricing = JSON.parse(
-  readFileSync(new URL('../config/pricing.json', import.meta.url), 'utf8'),
-);
-const day = 86400000;
 db.exec(`CREATE TABLE IF NOT EXISTS payments (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), option TEXT NOT NULL,
  amount INTEGER NOT NULL, minutes INTEGER NOT NULL, ends_at INTEGER NOT NULL,
  mode TEXT NOT NULL, status TEXT NOT NULL, provider_order TEXT UNIQUE, provider_ref TEXT UNIQUE,
  created_at INTEGER NOT NULL
 )`);
+// The quote each order was priced at, so the webhook credits exactly what was paid for.
+{
+  const cols = new Set(db.prepare('PRAGMA table_info(payments)').all().map((c) => c.name));
+  if (!cols.has('days')) db.exec('ALTER TABLE payments ADD COLUMN days INTEGER');
+  if (!cols.has('minutes_per_day')) db.exec('ALTER TABLE payments ADD COLUMN minutes_per_day INTEGER');
+  if (!cols.has('kind')) db.exec("ALTER TABLE payments ADD COLUMN kind TEXT NOT NULL DEFAULT 'plan'");
+}
 const owned = (id, user) =>
   db
     .prepare('SELECT * FROM payments WHERE id=? AND user_id=?')
@@ -28,51 +32,10 @@ function mode() {
     throw failure(503, 'Checkout needs a matching pair of Razorpay test keys.');
   return 'razorpay';
 }
-function offers(user) {
-  const now = Date.now(),
-    bank = allowance(user);
-  const active = bank.mode === 'paid' && bank.expiresAt > now;
-  const today = new Date(now + 19800000).toISOString().slice(0, 10);
-  const remaining = user.deadline_date
-    ? (Date.parse(user.deadline_date) - Date.parse(today)) / day
-    : null;
-  const days = Math.max(1, remaining ?? user.plan_length_days ?? 7);
-  // A deadline, or a practice period the learner picked, is matched by the goal plan.
-  const recommended =
-    (remaining !== null && remaining >= 0) ||
-    (remaining === null && user.plan_length_days)
-      ? 'goal'
-      : days <= 7
-        ? 'week'
-        : days <= 30
-          ? 'month'
-          : days <= 60
-            ? 'two_months'
-            : 'three_months';
-  const category =
-    {
-      job: 'interview',
-      study: 'study',
-      personal: 'conversation',
-      abroad: 'moving abroad',
-    }[user.goal_category] || 'practice';
-  return Object.entries(pricing)
-    .filter(([key]) => key !== 'topup' || active)
-    .map(([id, entry]) => {
-      const duration = id === 'goal' ? days : entry.days;
-      return {
-        id,
-        label:
-          id === 'goal' ? days + '-day ' + category + ' plan' : entry.label,
-        amount: entry.rupees * 100,
-        minutes: entry.minutes ?? duration * entry.minutesPerDay,
-        endsAt:
-          id === 'topup'
-            ? bank.expiresAt
-            : Math.max(active ? bank.expiresAt : 0, now + duration * day),
-        recommended: id === recommended,
-      };
-    });
+// Priced on the server now (services/quotes.js). Never from the browser.
+function offers(user, asked) {
+  const now = Date.now();
+  return priced(user, now, allowance(user, now), topupWindow(user, now), asked);
 }
 async function provider(path, body) {
   if (mode() !== 'razorpay') throw failure(503, 'Test gateway unavailable.');
@@ -116,7 +79,10 @@ const complete = db.transaction((row, user, ref) => {
     throw failure(409, 'This order is closed.');
   if (row.ends_at <= Date.now())
     throw failure(409, 'This quote has expired. Choose a new plan.');
-  grantMinutes(user.id, row.minutes, row.ends_at, 'checkout:' + row.id);
+  grantMinutes(user.id, row.minutes, row.ends_at, 'checkout:' + row.id, Date.now(), {
+    minutesPerDay: row.minutes_per_day ?? null,
+    kind: row.kind === 'topup' || row.option === 'topup' ? 'topup' : 'plan',
+  });
   db.prepare("UPDATE payments SET status='paid',provider_ref=? WHERE id=?").run(
     ref,
     row.id,
@@ -127,8 +93,21 @@ const complete = db.transaction((row, user, ref) => {
     kind: 'system',
     text: row.minutes + ' practice minutes added. Your plan is ready.',
   });
+  queueLearnerNote(user.id, paymentMessage(row, user), 'payment');
   return view(owned(row.id, user));
 });
+const lastDay = (endsAt) =>
+  new Date(endsAt - 1).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+// "Payment received ✅ …" on WhatsApp after a verified payment.
+function paymentMessage(row, user) {
+  const label = planLabel(row.option);
+  if (row.kind === 'topup' || row.option === 'topup')
+    return 'Payment received ✅ ' + label + ': ' + row.minutes + ' minutes, usable any time until ' + lastDay(row.ends_at) + ', even after today’s daily minutes.';
+  const perDay = row.minutes_per_day ? ', ' + row.minutes_per_day + ' min a day' : '';
+  const time = db.prepare('SELECT daily_time FROM wa_journey WHERE learner=?').get(user.id)?.daily_time || user.call_time;
+  return 'Payment received ✅ ' + label + ': ' + row.minutes + ' minutes' + perDay + ' until ' + lastDay(row.ends_at) + '. ' +
+    (time ? 'I’ll ask to call you daily at ' + time + '.' : 'Tell me a time, like “daily at 8 PM”, and I’ll ask to call you daily.');
+}
 const router = Router({ mergeParams: true });
 router.use((req, res, next) => {
   if (
@@ -153,7 +132,7 @@ const run = (fn) => async (req, res) => {
 };
 router.get(
   '/',
-  run((req) => ({ mode: mode(), offers: offers(req.mentor) })),
+  run((req) => ({ mode: mode(), offers: offers(req.mentor, String(req.query.option || '')) })),
 );
 router.post(
   '/orders',
@@ -174,11 +153,12 @@ router.post(
         throw failure(409, 'Order option already selected.');
       return view(prior);
     }
-    const offer = offers(user).find((item) => item.id === option);
+    // Price, days and minutes come from the server's quote; anything else in the body is ignored.
+    const offer = offers(user, option).find((item) => item.id === option);
     if (!offer) throw failure(422, 'This option is unavailable.');
     const channel = mode();
     db.prepare(
-      'INSERT INTO payments(id,user_id,option,amount,minutes,ends_at,mode,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO payments(id,user_id,option,amount,minutes,ends_at,mode,status,created_at,days,minutes_per_day,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       id,
       user.id,
@@ -189,6 +169,9 @@ router.post(
       channel,
       channel === 'demo' ? 'pending' : 'creating',
       Date.now(),
+      offer.days ?? null,
+      offer.minutesPerDay ?? null,
+      offer.kind,
     );
     if (channel === 'razorpay') {
       try {

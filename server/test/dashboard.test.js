@@ -72,8 +72,11 @@ test('dashboard needs a session and only shows the signed-in learner', async () 
   assert.equal(body.minutes.data.callsTaken, 1);
   assert.equal(body.minutes.data.rolledOver, null);
   assert.ok(body.plan.data.weeks.length >= 1);
-  assert.equal(body.payments.data.packs.find((p) => p.id === 'week').priceInr, 149);
-  assert.ok(body.payments.data.recommendedPack);
+  // 6 days to the deadline: clamped to the 7-day minimum.
+  assert.equal(body.payments.data.recommended.id, 'deadline');
+  assert.equal(body.payments.data.recommended.priceInr, 105);
+  assert.equal(body.payments.data.other.id, 'intensive');
+  assert.deepEqual(body.payments.data.trial, { callsLeft: 1 });
   assert.equal(body.settings.data.quietStart, '21:30');
   const text = JSON.stringify(body);
   assert.doesNotMatch(text, /neighbours abroad/);
@@ -81,6 +84,8 @@ test('dashboard needs a session and only shows the signed-in learner', async () 
   const other = await (await send('dashboard', { cookie: b.cookie })).json();
   assert.equal(other.status.data.goal, 'Talk to my neighbours abroad');
   assert.equal(other.plan.data, null); // no call yet, so no plan yet
+  assert.equal(other.payments.data.recommended, null); // and no offer before the first call
+  assert.equal(other.payments.data.topup.show, false);
   assert.doesNotMatch(JSON.stringify(other), /HR interview/);
 });
 
@@ -172,7 +177,7 @@ test('a duplicate payment webhook credits minutes once', async () => {
   const pay = (await (await send('dashboard', { cookie: b.cookie })).json()).payments.data;
   assert.equal(pay.receipts[0].paymentId, 'pay_dup');
   assert.equal(pay.receipts[0].amountInr, 149);
-  assert.equal(pay.active.pack, '1 week');
+  assert.equal(pay.active.plan, '1 week');
 });
 
 test('"Send me a link" answers the same for registered and unknown numbers', async () => {

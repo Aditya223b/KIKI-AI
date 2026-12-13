@@ -231,3 +231,19 @@ export const saveJourneySettings=db.transaction((id,{dailyTime,quietStart,quietE
   if(next.paused) db.prepare("DELETE FROM outbound_notes WHERE type='prompt' AND phone IN (SELECT phone FROM enrollments WHERE learner=?)").run(id);
   return true;
 });
+
+// One WhatsApp message to a learner, through whichever worker outbox reaches them:
+// verified-signup learners by phone (outbound_notes), WhatsApp-onboarded ones by id (wa_outbox).
+export function queueLearnerNote(id, text, type='note', now=Date.now()) {
+  const enrolled=db.prepare('SELECT phone FROM enrollments WHERE learner=?').get(id);
+  if(enrolled) {
+    db.prepare('INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,?,?,?)').run(enrolled.phone,text,type,now,now+day);
+    return true;
+  }
+  const exists=t=>db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+  if(exists('wa_learners') && exists('wa_outbox') && db.prepare('SELECT 1 FROM wa_learners WHERE learner=?').get(id)) {
+    db.prepare('INSERT INTO wa_outbox(learner,payload,available,expires) VALUES(?,?,?,?)').run(id,JSON.stringify({text}),now,now+day);
+    return true;
+  }
+  return false;
+}
