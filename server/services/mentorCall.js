@@ -6,6 +6,8 @@ import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
 import { localLine, callLines } from './mentorI18n.js';
+import { coachReply, dailyFocus } from './conversationCoach.js';
+import { dailyLimitReached } from './usage.js';
 import { memoryContext } from './learnerMemory.js';
 
 db.exec(`
@@ -161,7 +163,10 @@ export const startExercise = db.transaction((user) => {
       kind: 'call',
       text,
     });
-    const state = { mission, stage: 'think', text, messageId: first.id };
+    const prior = row && JSON.parse(row.state);
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const focus = dailyFocus(mission.category, prior?.focus, day);
+    const state = { mission, focus, expression: prior?.expression || null, stage: 'think', text, messageId: first.id };
     db.prepare(
       'INSERT INTO mentor_calls(call_id,seconds,state) VALUES (?,?,?)',
     ).run(call.id, seconds, JSON.stringify(state));
@@ -356,6 +361,31 @@ export async function exerciseTurn(user, call, input) {
       ) +
       ' ' +
       (state.suggestion || state.mission.prompt);
+  } else if (config.llm.enabled && !dailyLimitReached()) {
+    const focus = state.focus || dailyFocus(state.mission.category, null,
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(Date.parse(call.started_at)));
+    const history = messages.listCall(call.id, 10).map(({ role, text }) => ({ role, text }));
+    let coached;
+    try {
+      coached = await coachReply({ focus, history, learner: spoken, expression: state.expression, goal: user.goal_text,
+        deadline: user.deadline_date, comfort: user.comfort_language, dial: user.dial,
+        remembered: memoryContext(user.id).slice(0, 4).map(item => item.text) });
+    } catch { console.warn('Adaptive call reply unavailable'); }
+    state.stage = 'conversation';
+    state.suggestion = null;
+    state.focus = focus;
+    state.text = coached?.reply || tell('I missed part of that. Could you say it another way?',
+      'आखिरी बात ठीक से समझ नहीं पाई। दूसरे तरीके से बताएँगे?');
+    if (coached?.evidence && !input.typed) state.focus.evidence = coached.evidence;
+    if (coached?.reused && !input.typed) {
+      credit = coached.reused;
+      state.expression = null;
+    }
+    state.expression ||= coached?.introduced || null;
+    meta.coaching = { aim: focus.aim, evidence: input.typed ? null : coached?.evidence || null };
+  } else if (/oxymoron|palindrome/i.test(spoken) && /mean|backward|backword|reverse|difference|मतलब/i.test(spoken)) {
+    state.text = tell('A palindrome reads the same backwards, like “level”. An oxymoron puts opposite ideas together, like “deafening silence”.',
+      '“Level” को उल्टा पढ़ें तो भी “level” है। इसे palindrome कहते हैं। Oxymoron में दो उलटे विचार साथ आते हैं, जैसे “deafening silence”।');
   } else if (
     state.stage === 'think' ||
     /^(actually|no[, ]|i mean|i don.t mean|असल में|नहीं[, ])/i.test(spoken)

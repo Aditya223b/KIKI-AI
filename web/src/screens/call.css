@@ -1,0 +1,36 @@
+.kiki-call {
+  isolation: isolate;
+  overflow: hidden;
+  background-color: #e9a4ab;
+}
+.kiki-call::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  inset: 0;
+  background: url("../assets/kiki-call.jpg") center top / auto 100% no-repeat;
+  pointer-events: none;
+}
+.kiki-call-heading {
+  padding-top: max(1rem, env(safe-area-inset-top));
+  text-align: center;
+  color: #412538;
+  background: linear-gradient(#f4c1c8 35%, transparent);
+}
+.kiki-call-heading h1 {
+  font: 2.8rem/1.15 Georgia, serif;
+}
+.kiki-call-heading span {
+  font-variant-numeric: tabular-nums;
+}
+.kiki-call-sheet {
+  width: min(100%, 32rem);
+  max-height: 64%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: auto auto 0;
+  padding-top: 1rem;
+  border-radius: 1.75rem 1.75rem 0 0;
+  background: #432b3c;
+  scrollbar-width: thin;
+}

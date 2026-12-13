@@ -3,7 +3,7 @@
 // Kiki thinks → Kiki replies → mic reopens. The mic is never open while Kiki speaks.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import Avatar from '../components/Avatar.jsx';
+import './call.css';
 import LanguageDial from '../components/LanguageDial.jsx';
 import * as player from '../voice/player.js';
 import { browserSttSupported } from '../voice/browserStt.js';
@@ -476,45 +476,25 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
       error: 'Call failed',
     }[phase] || '';
 
-  const ring = phase === 'listening' ? 1 + level * 0.35 : 1;
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-gradient-to-b from-[#0B3D36] via-[#075E54] to-[#06443D] text-white">
+    <div className="kiki-call absolute inset-0 z-40 flex flex-col text-white">
       {unlockToast && (
         <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center px-4" role="status" aria-live="assertive">
           <div className="animate-bounce rounded-full bg-white px-4 py-2 text-sm font-semibold text-wa-header shadow-lg">🎉 {unlockToast}</div>
         </div>
       )}
 
-      {/* Top: who + timer + dial */}
-      <div className="flex flex-col items-center gap-1 px-6 pt-8" style={{ paddingTop: 'max(2rem, env(safe-area-inset-top))' }}>
-        <div className="flex items-center gap-1.5 text-xs text-white/70">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
-          </svg>
-          Practice call · no judging
-        </div>
-        <div className="mt-4 text-2xl font-semibold">Kiki</div>
-        <div className="text-sm tabular-nums text-white/80" aria-live="off">
-          {phase === 'connecting' ? 'Calling…' : clock(elapsed)}
-        </div>
-        <div className="mt-4 w-full max-w-[300px]">
-          <LanguageDial dial={dial} target={user.target_lang} mother={user.mother_tongue} />
-        </div>
-      </div>
+      <header className="kiki-call-heading">
+        <h1>Kiki</h1>
+        <span>{phase === 'connecting' ? 'Calling…' : clock(elapsed)}</span>
+      </header>
 
-      {/* Middle: avatar with speaking/listening ring */}
-      <div className={`flex flex-1 flex-col items-center justify-center gap-4 px-6 ${captionsOn ? 'scale-[0.8]' : ''} transition-transform`}>
-        <div className="relative flex items-center justify-center">
-          {phase === 'kiki' && <span className="absolute h-36 w-36 animate-ping rounded-full bg-wa-green/25" />}
-          <span
-            className="absolute h-32 w-32 rounded-full border-4 border-wa-green/60 transition-transform duration-100"
-            style={{ transform: `scale(${ring})`, opacity: phase === 'listening' ? 1 : 0 }}
-          />
-          <Avatar size={112} />
-        </div>
+      <section className="kiki-call-sheet" aria-label="Call controls and captions">
+      <div className="flex flex-col items-center px-4 pb-3">
         <div className="text-center" role="status" aria-live="polite">
           <div className="text-base font-medium">{status}</div>
+          {phase === 'listening' && <meter className="w-20" aria-label="Microphone level" min="0" max="1" value={level} />}
           {mentor && phase==='kiki' && !timeUpRef.current && <button type="button" onClick={()=>player.stop()} className="mt-2 rounded-full bg-white/15 px-4 py-2">My turn</button>}
           {phase==='confirmTyping' && <><p>Voice input is unavailable. You can use this call for typed practice.</p><button className="mt-3 rounded-full bg-white px-4 py-2 text-black" onClick={()=>confirmTyping.current?.()}>Join with typed replies</button></>}
           {error && <p className="mt-2 max-w-[300px] text-sm text-white/85">{error}</p>}
@@ -523,7 +503,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
 
       {/* Captions */}
       {captionsOn && phase !== 'error' && (
-        <div className="mx-4 mb-3 max-h-[30%] min-h-[96px] overflow-y-auto rounded-2xl bg-black/25 px-4 py-3 text-[15px] leading-snug" aria-label="Live captions">
+        <div className="mx-4 mb-3 max-h-[17dvh] min-h-[96px] overflow-y-auto rounded-2xl bg-black/25 px-4 py-3 text-[15px] leading-snug" aria-label="Live captions">
           {captions.length === 0 && !interim && <p className="text-sm text-white/60">Captions will appear here.</p>}
           {captions.map((c) => (
             <p key={c.id} className={'mb-2 ' + (c.role === 'user' ? 'text-right text-[#C8F7D8]' : c.role === 'system' ? 'text-center text-xs text-white/60' : 'text-white')}>
@@ -580,6 +560,10 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             Done talking ✓
           </button>
         )}
+        <details className="w-full max-w-[300px] text-center text-sm">
+          <summary>Language mix</summary>
+          <LanguageDial dial={dial} target={user.target_lang} mother={user.mother_tongue} />
+        </details>
         <button
           type="button"
           onClick={switchLang}
@@ -602,6 +586,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           </RoundButton>
         </div>
       </div>
+      </section>
     </div>
   );
 }
