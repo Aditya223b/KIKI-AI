@@ -370,6 +370,12 @@ function fetchAudio(text, { cacheOnly = false } = {}) {
   return job;
 }
 
+export function acceptReplyAudio(audio){
+  if(!audio?.text || !audio.base64 || audioCache.has(audio.text)) return;
+  audioCache.set(audio.text,Promise.resolve('data:audio/wav;base64,'+audio.base64));
+  if(audioCache.size>60) audioCache.delete(audioCache.keys().next().value);
+}
+
 export function warmVoice(text) {
   if (useNatural({})) return fetchAudio(text);
 }

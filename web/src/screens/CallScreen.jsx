@@ -410,7 +410,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         let res;
         try {
           const payload = {
-            ...(mentor && {requestId:turn.requestId||crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs}),
+            ...(mentor && {includeAudio:player.naturalVoiceAvailable(),requestId:turn.requestId||crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs}),
             text: turn.text,
             sttConfidence: turn.confidence,
             noise: turn.noise || undefined,
@@ -422,6 +422,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             res = await api.callTurn(user.id,start.callId,payload);
           }
           setConnectionFailed(false);
+          player.acceptReplyAudio(res.firstAudio);
           version = res.exerciseVersion;
           if(res.maxCallSeconds && callRef.current && res.maxCallSeconds<callRef.current.maxCallSeconds){
             callRef.current.maxCallSeconds=res.maxCallSeconds;

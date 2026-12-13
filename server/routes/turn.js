@@ -1,4 +1,4 @@
-import { warmFirstClip } from '../services/callAudioWarmup.js';
+import { warmFirstClip, replyAudio } from '../services/callAudioWarmup.js';
 // POST /api/turn — one conversation turn.
 // mode "chat": onboarding by voice, the language/goal chips, and the "Shall I call you now?" offer.
 // mode "call": one turn of a live call (demo script for now; the LLM arrives in Phase 4).
@@ -346,7 +346,13 @@ async function callTurn(req, res, user) {
   if (user.mentor_step === 6) {
     const result = await exerciseTurn(user, call, req.body);
     if (result) {
-      if(!result.action) warmFirstClip(result.text);
+      if(!result.action){
+        const job=warmFirstClip(result.text);
+        if(req.body.includeAudio===true) {
+          const audio=await replyAudio(job);
+          if(audio) return res.json({...result,firstAudio:audio});
+        }
+      }
       return res.json(result);
     }
   }
