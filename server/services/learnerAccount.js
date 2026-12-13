@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { bankLimits } from './minutesBank.js';
 import { QUIET_START, QUIET_END } from './whatsappJourney.js';
+import { pricing } from './quotes.js';
+import { TOPUP_GRACE_MS } from './minutesBank.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS payments_anonymised (
   id TEXT PRIMARY KEY, amount INTEGER NOT NULL, created_at INTEGER NOT NULL, provider_ref TEXT
@@ -59,6 +61,17 @@ export function policies() {
     dailyCapMinutes: bank.dailyMinutes,
     quietStart: QUIET_START,
     quietEnd: QUIET_END,
+    deadlinePerDay: pricing.deadline.perDayInr,
+    deadlineMinutesPerDay: pricing.deadline.minutesPerDay,
+    intensivePerDay: pricing.intensive.perDayInr,
+    intensiveMinutesPerDay: pricing.intensive.minutesPerDay,
+    minDays: pricing.deadline.minDays,
+    maxDays: pricing.deadline.maxDays,
+    month30Price: pricing.noDeadline.priceInr,
+    month30Days: pricing.noDeadline.days,
+    topupPrice: pricing.topup.priceInr,
+    topupMinutes: pricing.topup.minutes,
+    topupGraceDays: TOPUP_GRACE_MS / 86400000,
   };
   const fill = (text) => text.replace(/\{(\w+)\}/g, (m, key) => (key in numbers ? String(numbers[key]) : m));
   return {
