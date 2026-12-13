@@ -396,6 +396,8 @@ export async function exerciseTurn(user, call, input) {
       ) +
       ' ' +
       (state.suggestion || state.mission.prompt);
+  } else if (/^(?:(?:hi|hey|hello)\s*)?(?:kiki\s*)?how are you(?: doing| feeling)?(?: today)?(?: kiki)?$/.test(spoken.toLowerCase().replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim())) {
+    state.text = tell('I’m good, thanks for asking! How are you doing?', 'मैं अच्छी हूँ! आप कैसे हैं?');
   } else if (state.stage === 'onboarding') {
     const history=messages.listCall(call.id,8).map(({role,text})=>({role,text}));
     profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached(),history);
@@ -535,6 +537,7 @@ export async function exerciseTurn(user, call, input) {
     // A crisis turn's words are never stored: only that it happened (safety log, no text).
     if (spoken && !crisis)
       log('user', spoken, { confidence: input.sttConfidence ?? null,typed:!!input.typed,
+        interrupted: input.interrupted === true,
         ...Object.fromEntries(['responseMs','speechMs'].filter(k=>!input.typed && Number.isInteger(input[k]) && input[k]>=0 && input[k]<=35000).map(k=>[k,input[k]])) });
     const msg = log('kiki', state.text, {
       ...meta,

@@ -14,13 +14,13 @@ import { localize } from '../mentorI18n.js';
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
 const TIME_UP_LINE = "Time's up for today! Let’s talk again soon. Bye!";
 const SILENCE_PROMPT_MS = 6000; // plan: no speech for 6 s → "take your time"; 12 s → easier question
-const FILLER_AFTER_MS = 1050; // Kiki says "Achha…" if the AI takes longer than this
+const SPEECH_PAUSE_MS = 1400;
 
 // Kiki's fixed lines on the call, in the mix each pair uses.
 const CALL_LINES = {
-  Hindi: { takeYourTime: 'Koi baat nahi, take your time.', fillers: ['Achha…', 'Hmm, achha…'] },
-  Tamil: { takeYourTime: 'Paravaillai, aaram se sollunga.', fillers: ['Seri…', 'Mm, seri…'] },
-  English: { takeYourTime: 'No rush, take your time.', fillers: ['Hmm, okay…', 'Okay…'] },
+  Hindi: { takeYourTime: 'Koi baat nahi, take your time.' },
+  Tamil: { takeYourTime: 'Paravaillai, aaram se sollunga.' },
+  English: { takeYourTime: 'No rush, take your time.' },
 };
 const EASY_QUESTION = {
   'hi-en': 'Did you have chai today?',
@@ -253,25 +253,8 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         setLang(langRef.current);
       };
       setExerciseLang(start.stage);
-      let pendingSpeech=null, nudgeTimer=null, nudging=false, nudgeIndex=0;
+      let pendingSpeech=null;
       let speechEnded=null;
-      for(const sample of lines.fillers) player.warmVoice(sample);
-      function cancelNudge(){
-        clearTimeout(nudgeTimer);
-        if(nudging){ nudging=false;player.stop(); }
-      }
-      function beginWait(){
-        cancelNudge();
-        const nudge=lines.fillers[nudgeIndex % lines.fillers.length];
-        nudgeTimer=setTimeout(()=>{
-          if(!live() || mutedRef.current || timeUpRef.current) return;
-          nudging=true;
-          void player.speak({id:'filler',text:nudge,optional:true,onAudible:()=>{
-            nudgeIndex++;
-            console.info('[kiki-call] acknowledgment ms',Math.round(performance.now()-speechEnded));
-          }});
-        },FILLER_AFTER_MS);
-      }
       function speechParts(text){
         const split=text.match(/^(.{8,}?[.!?।])\s+([\s\S]+)$/);
         return split && text.length>90 ? split.slice(1) : [text];
@@ -279,7 +262,8 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
       async function speakReply(msg,interruptible){
         setPhase('kiki');
         let listening=null;
-        if(interruptible && serverVoice && micRef.current && !mutedRef.current){
+        function armInterrupt(){
+          if(listening || !live() || !interruptible || !serverVoice || !micRef.current || mutedRef.current) return;
           listening=listenDuringReply(micRef.current,()=>{
             if(!live() || mutedRef.current || timeUpRef.current) return;
             player.stop();setPhase('listening');
@@ -288,6 +272,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         }
         const parts=speechParts(msg.text);
         await player.speak(parts.map((text,i)=>({id:'call-'+msg.id+'-'+i,text,onAudible:()=>{
+          armInterrupt();
           if(i===0 && speechEnded!==null) console.info('[kiki-call] reply audio ms',Math.round(performance.now()-speechEnded));
         }})));
         if(listening?.heard() && live() && !mutedRef.current && !timeUpRef.current) pendingSpeech=listening;
@@ -330,7 +315,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           record:serverVoice,useStt:!serverVoice,
           lang: langRef.current,
           mic: micRef.current,
-          silenceEndMs: serverVoice ? 850 : start.silenceEndMs,
+          silenceEndMs: serverVoice ? SPEECH_PAUSE_MS : start.silenceEndMs,
           onLevel: setLevel,
           onInterim: setInterim,
         }) : { done: input, abort: () => resolveInput({aborted:true}), heard: () => false });
@@ -347,8 +332,8 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         setLevel(0);
         if (!live()) return;
         if(!turn.aborted && (turn.heardSpeech || turn.text)){
-          speechEnded=performance.now()-(serverVoice && !turn.typed ? 850 : 0);
-          beginWait();
+          speechEnded=performance.now()-(serverVoice && !turn.typed ? SPEECH_PAUSE_MS : 0);
+
         }
         if (serverVoice && !turn.aborted && !turn.typed && turn.heardSpeech) {
           try {
@@ -360,7 +345,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             turn.reply=result.reply;
             turn.noise=!turn.text;
           } catch {
-            cancelNudge();
+
             serverVoice=false;
             voiceAvailable=browserSttSupported;
             if(isAndroid){micRef.current?.close();micRef.current=null;}
@@ -390,7 +375,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           continue;
         }
         if (turn.aborted) continue; // muted or language switched: listen again
-        if (!turn.text && !turn.noise) {cancelNudge();continue;} // nothing heard at all
+        if (!turn.text && !turn.noise) continue; // nothing heard at all
 
         if (turn.text) addCaption({ id: `u-${Date.now()}`, role: 'user', text: turn.text });
         setInterim('');
@@ -418,7 +403,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           pendingPrompts = [];
           silenceStage = 0;
         } catch (e) {
-          cancelNudge();
+
           if (e.status === 409) return endRef.current('closed');
           addCaption({ id: `e-${Date.now()}`, role: 'system', text: 'Connection problem — say that again?' });
           continue;
@@ -429,7 +414,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           if(parts[1]) player.warmVoice(parts[1]);
           await firstAudio;
         }
-        cancelNudge();
+
         if (!live() || timeUpRef.current) {if(!live()) return;continue;}
         if (typeof res.dial === 'number') setDial(res.dial);
         if (res.struggling) {

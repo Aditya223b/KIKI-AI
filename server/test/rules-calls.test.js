@@ -158,6 +158,15 @@ test('a crisis line stops practice, shows the helpline, ends the call uncharged 
   assert.equal(db.prepare("SELECT count(*) n FROM safety_events WHERE user_id=? AND channel='whatsapp'").get(w.id).n, 1);
 });
 
+test('a social greeting gets a direct answer and keeps the current exercise stage', async () => {
+  const user = learner('greeting');
+  const start = startExercise.immediate(user);
+  const call = db.prepare('SELECT * FROM calls WHERE id=?').get(start.callId);
+  const reply = await exerciseTurn(user, call, {text: 'Hi Kiki, how are you?', requestId: 'greeting'});
+  assert.match(reply.text, /^I’m good/);
+  assert.equal(reply.stage, start.stage);
+});
+
 test('“are you human?” gets a no; romance and advice get one kind line and back to practice', async () => {
   const u = learner('curious');
   const start = startExercise.immediate(u);
