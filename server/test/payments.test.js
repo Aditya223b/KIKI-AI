@@ -193,7 +193,7 @@ test('WhatsApp offers: one trial-ended message and one renewal reminder, inside 
   queueOffers(noon + day);
   assert.deepEqual(offers(fresh.phone), []);
   assert.equal(offers(ended.phone).length, 1);
-  assert.match(offers(ended.phone)[0], /free trial is complete.*\/me\?wa=\S+#plans$/);
+  assert.match(offers(ended.phone)[0], /free trial is complete.*\{\{link:me#plans\}\}$/);
 
   // A plan ending in under 2 days gets one reminder quoting the 30-day plan (its deadline is
   // within the plan), and none on later days.

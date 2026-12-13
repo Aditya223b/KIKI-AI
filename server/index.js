@@ -20,6 +20,7 @@ import adminRouter from './routes/admin.js';
 import ttsRouter from './routes/tts.js';
 
 import { landingServer } from './public.js';
+import { protectPrivateApi } from './services/privateApi.js';
 import { enrollment, workerJobs } from './routes/enrollment.js';
 
 import { startContextIndex } from './services/context.js';
@@ -28,12 +29,17 @@ startContextIndex();
 processBacklog().catch((e) => console.error('[memory] backlog failed', e));
 const app = express();
 app.disable('x-powered-by');
+// Behind Render's (or any) HTTPS proxy: trust its forwarded protocol so session cookies are
+// marked secure and req.ip is the visitor's. Only set when the operator configures the hop.
+if (process.env.KIKI_TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.KIKI_TRUST_PROXY) ? Number(process.env.KIKI_TRUST_PROXY) : process.env.KIKI_TRUST_PROXY);
 app.post('/mentor-api/payment-events',paymentEvents);
 app.use(express.json({ limit: '10mb' })); // room for base64 audio later
 
 app.use('/signup',enrollment);
 app.use('/mentor-api',mentor);
 app.use('/internal/enrollment', workerJobs);
+// Every /api route that names a learner needs that learner's session (or the worker's token).
+protectPrivateApi(app);
 app.use('/api/whatsapp', whatsapp);
 // ---- API ----
 app.use('/api/status', statusRouter);

@@ -1,5 +1,5 @@
 // Admin dashboard API (/api/admin/*): the whole system at a glance, for the team, not for learners.
-// Protected by ADMIN_PASSWORD (sent as the x-admin-key header) when it's set.
+// Protected by ADMIN_PASSWORD (sent as the x-admin-key header); closed when it isn't set.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,8 +23,9 @@ function sameSecret(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+// Closed when ADMIN_PASSWORD is not set: the admin tools show every learner.
 router.use((req, res, next) => {
-  if (!config.adminPassword) return next();
+  if (!config.adminPassword) return res.status(401).json({ error: 'admin_password_not_set' });
   if (sameSecret(req.get('x-admin-key'), config.adminPassword)) return next();
   res.status(401).json({ error: 'admin_auth' });
 });

@@ -5,7 +5,7 @@ import { parseCallTime } from './firstRun.js';
 import { checkGuardrails, LINES } from './guardrails.js';
 import { allowance } from './minutesBank.js';
 import { quotePlans } from './quotes.js';
-import { dashboardLink } from './callLink.js';
+import { link, linkLifetime } from './callLink.js';
 import { rules } from './policy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_journey (
@@ -66,12 +66,10 @@ function update(id, stage) {
 function invitation(id, now) {
   const bank = allowance(users.get(id), now);
   if (bank.reason) {
-    return 'Your practice allowance is used up for now. Here’s how to keep practising: '+dashboardLink(id,'#plans');
+    return 'Your practice allowance is used up for now. Here’s how to keep practising: '+link('me','#plans');
   }
-  const key = randomBytes(32).toString('hex');
-  db.prepare('DELETE FROM wa_links WHERE expires<=?').run(now);
-  db.prepare('INSERT INTO wa_links VALUES(?,?,?)').run(hash(key),id,now+hour);
-  return 'Tap to join Kiki in your browser. This private link lasts one hour. '+origin()+'/call#join='+key;
+  // The link itself is made when the message is sent (callLink.renderLinks).
+  return 'Tap to join Kiki in your browser. This private link lasts '+linkLifetime()+'. '+link('call');
 }
 export function redeem(key) {
   if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return null;
@@ -208,7 +206,7 @@ export function queueOffers(now=Date.now()) {
     const q=quotePlans(user.deadline_date && user.deadline_date>lastDay ? user : {...user,deadline_date:null},now);
     const p=q.plans.find(x=>x.id===q.recommended);
     sendOffer({...j,key:j.plan_id+':'+j.ends_at},'Your Kiki plan ends on '+shortDate(lastDay)+'. Want to keep going? '+p.label+': '+p.days+' days · '+p.minutesPerDay+
-      ' min a day · ₹'+p.priceInr+'. It’s a one-time payment, nothing renews by itself: '+dashboardLink(j.learner,'#plans'),'renewal_for=?',now);
+      ' min a day · ₹'+p.priceInr+'. It’s a one-time payment, nothing renews by itself: '+link('me','#plans'),'renewal_for=?',now);
   }
   const trials=db.prepare(`SELECT j.*,e.phone FROM wa_journey j JOIN enrollments e ON e.learner=j.learner
     WHERE j.trial_notice=0 AND j.paused=0 AND NOT EXISTS (SELECT 1 FROM minute_plans p WHERE p.user_id=j.learner)
@@ -220,7 +218,7 @@ export function queueOffers(now=Date.now()) {
     if(!unpromptedOk(j,now)) continue;
     const reason=allowance(users.get(j.learner),now).reason;
     if(reason!=='trial_used' && reason!=='trial_expired') continue;
-    sendOffer(j,'Your free trial is complete 🎉 Here’s how you can keep practising every day: '+dashboardLink(j.learner,'#plans'),'trial_notice=?',now);
+    sendOffer(j,'Your free trial is complete 🎉 Here’s how you can keep practising every day: '+link('me','#plans'),'trial_notice=?',now);
   }
 }
 let lastOffers=0;
@@ -259,9 +257,9 @@ export function queuePracticeRecap(user, call, recap, seconds) {
   const trialOver=bank.mode==='trial' && (bank.reason==='trial_used' || bank.reason==='trial_expired');
   if(trialOver) {
     // This is the one trial-ended message: it links straight to the plan card.
-    lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+dashboardLink(user.id,'#plans'));
+    lines.push('Your free trial is complete 🎉 Here’s how you can keep practising every day: '+link('me','#plans'));
     db.prepare('UPDATE wa_journey SET trial_notice=1 WHERE learner=?').run(user.id);
-  } else lines.push(Math.floor(left/60)+' practice minutes left.','Your dashboard (scores, plan, minutes): '+dashboardLink(user.id));
+  } else lines.push(Math.floor(left/60)+' practice minutes left.','Your dashboard (scores, plan, minutes): '+link('me'));
   lines.push('Want a daily invitation? Reply with a time, like “daily at 8 PM”.');
   db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'recap',?,?)").run(j.phone,lines.join('\n'),Date.now(),Date.now()+day);
 }

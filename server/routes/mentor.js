@@ -24,8 +24,10 @@ import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
 import { buildDashboard, SECTIONS } from '../services/dashboard.js';
 import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
 import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
-import { dashboardLink } from '../services/callLink.js';
+import { link, linkLifetime } from '../services/callLink.js';
 import '../services/callScores.js';
+import { rules } from '../services/policy.js';
+import { setSessionCookie, clearSessionCookies } from '../services/cookies.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -70,27 +72,27 @@ router.post('/link',(req,res)=>{
   const id=readCallToken(req.body?.token);
   const learner=id && users.get(id);
   if(!learner || !learner.mentor_step) return res.status(401).json({error:'link_expired'});
-  const key=randomBytes(32).toString('hex'), age=30*86400000;
+  const key=randomBytes(32).toString('hex');
   db.transaction(()=>{
     db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
-    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+rules.sessionMs);
   })();
-  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).clearCookie('kiki_session',{path:'/'}).json(snapshot(learner));
+  setSessionCookie(res,req,'kiki_mentor',key).clearCookie('kiki_session',{path:'/'}).json(snapshot(learner));
 });
 router.post('/begin',(req,res)=>{
   const existing=current(req);
   if(existing) return res.json(snapshot(existing));
   if(req.body.adult!==true) return res.sendStatus(400);
   const source=sourceFor(req.body.src);
-  const id=randomUUID(), key=randomBytes(32).toString('hex'), age=30*86400000;
+  const id=randomUUID(), key=randomBytes(32).toString('hex');
   db.transaction(()=>{
     users.create(id);
     db.prepare('UPDATE users SET mentor_step=1,adult_at=?,source_channel=?,source_code=? WHERE id=?')
       .run(new Date().toISOString(),source.source_channel,source.source_code,id);
     db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
-    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+rules.sessionMs);
   })();
-  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).json(snapshot(users.get(id)));
+  setSessionCookie(res,req,'kiki_mentor',key).json(snapshot(users.get(id)));
 });
 const langs={Hindi:/hindi|हिंदी|हिन्दी/i,English:/english|अंग्रेज़?ी|इंग्लिश/i,Tamil:/tamil|तमिल|தமிழ்/i,Telugu:/telugu|तेलुगु|తెలుగు/i,Other:/other|अन्य/i};
 const categories=['job','personal','study','abroad'];
@@ -165,11 +167,20 @@ router.post('/login-link',(req,res)=>{
     db.prepare('INSERT INTO login_link_requests VALUES(?,?,?)').run(byPhone,byIp,now);
     const learner=db.prepare('SELECT e.learner FROM enrollments e JOIN users u ON u.id=e.learner WHERE e.phone=? AND u.mentor_step>0').get(phone)?.learner;
     if(learner) db.prepare("INSERT INTO outbound_notes(phone,payload,type,available,expires) VALUES(?,?,'link',?,?)")
-      .run(phone,'Here is your private Kiki dashboard link. It works for one hour: '+dashboardLink(learner),now,now+15*60000);
+      .run(phone,'Here is your private Kiki dashboard link. It works for '+linkLifetime()+': '+link('me'),now,now+15*60000);
     return false;
   })();
   if(limited) return res.status(429).json({error:'Too many requests. Try again in an hour.'});
   res.status(202).json(linkReply);
+});
+// "Log out" on /me: ends this browser's session (either cookie) and clears both cookies.
+router.post('/logout',(req,res)=>{
+  const cookies=req.headers.cookie||'';
+  const mentor=/(?:^|;\s*)kiki_mentor=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+  const wa=/(?:^|;\s*)kiki_session=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+  if(mentor) db.prepare('DELETE FROM mentor_sessions WHERE digest=?').run(digest(mentor));
+  if(wa) db.prepare('DELETE FROM login_sessions WHERE digest=?').run(digest(wa));
+  clearSessionCookies(res).sendStatus(204);
 });
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
 // The learner's dashboard. Each section is built on its own; see services/dashboard.js.
@@ -206,7 +217,7 @@ router.patch('/settings',(req,res)=>{
 // "Delete my data": every row about this learner, in one transaction, then sign out.
 router.delete('/me',(req,res)=>{
   deleteLearner(req.mentor.id);
-  res.clearCookie('kiki_mentor',{path:'/'}).clearCookie('kiki_session',{path:'/'}).sendStatus(204);
+  clearSessionCookies(res).sendStatus(204);
 });
 router.use('/plans/:token/checkout',checkout);
 // The signed-in learner's own memory map. Never takes a user id from the request.

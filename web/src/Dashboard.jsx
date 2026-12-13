@@ -1,5 +1,5 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
-import { signInFromLink } from './waLink.js';
+import { signInFromLink, expiredLink } from './waLink.js';
 import { sayFor } from './mentorI18n.js';
 import MemoryMap from './MemoryMap.jsx';
 import './plan.css';
@@ -632,6 +632,23 @@ function DeleteData() {
   );
 }
 
+function LogOut() {
+  const [busy, setBusy] = useState(false);
+  const out = async () => {
+    setBusy(true);
+    try {
+      await fetch('/mentor-api/logout', { method: 'POST' });
+    } finally {
+      location.replace('/me');
+    }
+  };
+  return (
+    <button type="button" className="dash-secondary" onClick={out} disabled={busy}>
+      Log out
+    </button>
+  );
+}
+
 function SignedOut({ expired }) {
   const [phone, setPhone] = useState('');
   const [reply, setReply] = useState(null);
@@ -648,7 +665,7 @@ function SignedOut({ expired }) {
   return (
     <section className="dash-card dash-signin">
       <h1>Open your dashboard from Kiki’s WhatsApp link</h1>
-      {expired && <p>That link has expired. Links work for one hour.</p>}
+      {expired && <p role="alert">{expiredLink}</p>}
       <p>After each call, Kiki sends you a private link on WhatsApp. Tap it to open this page.</p>
       <form onSubmit={send}>
         <label>
@@ -802,6 +819,8 @@ export default function Dashboard() {
             {order.map((name) => sections[name])}
             <footer className="dash-card dash-wide dash-footer">
               <a href="/policies">Policies: trial, minutes, refunds and your data</a>
+              <a href="/mentor-api/me/export" download="kiki-my-data.json">Download my data</a>
+              <LogOut />
               <DeleteData />
             </footer>
           </div>

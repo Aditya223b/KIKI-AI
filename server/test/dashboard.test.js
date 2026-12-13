@@ -192,7 +192,8 @@ test('"Send me a link" answers the same for registered and unknown numbers', asy
   const notes = db.prepare("SELECT phone,payload FROM outbound_notes WHERE type='link'").all();
   assert.equal(notes.length, 1);
   assert.equal(notes[0].phone, a.phone);
-  assert.match(notes[0].payload, /https:\/\/practice\.example\/me\?wa=/);
+  // The link is made when the worker sends the note, so it lasts the full hour from then.
+  assert.match(notes[0].payload, /\{\{link:me\}\}$/);
   for (let i = 0; i < 3; i++) await send('login-link', { method: 'POST', body: { phone: '+919822222222' } });
   assert.equal((await send('login-link', { method: 'POST', body: { phone: '+919822222222' } })).status, 429);
 });

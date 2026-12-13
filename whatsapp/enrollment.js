@@ -28,7 +28,7 @@ export function deliverSignups(sock, resolveLearner) {
         const learner = await resolveLearner(account.jid);
         let content = {text:job.payload};
         if (job.type === 'code') {
-          content = {text:`Your Kiki sign-in code is ${job.payload}. It expires in 10 minutes. Only enter it on the Kiki page you opened.`};
+          content = {text:`Your Kiki sign-in code is ${job.payload}. ${job.validMinutes ? `It expires in ${job.validMinutes} minutes.` : 'It expires soon.'} Only enter it on the Kiki page you opened.`};
         } else if (job.type === 'voice') {
           try {
             content = {audio:await opus(await api('tts',{text:job.payload})),ptt:true,mimetype:'audio/ogg; codecs=opus'};

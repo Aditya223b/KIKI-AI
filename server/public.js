@@ -10,7 +10,7 @@ import { enrollment, session } from './routes/enrollment.js';
 export function landingServer(app) {
   const site = express();
   site.disable('x-powered-by');
-  if (process.env.KIKI_TRUST_PROXY) site.set('trust proxy',process.env.KIKI_TRUST_PROXY);
+  if (process.env.KIKI_TRUST_PROXY) site.set('trust proxy',/^\d+$/.test(process.env.KIKI_TRUST_PROXY) ? Number(process.env.KIKI_TRUST_PROXY) : process.env.KIKI_TRUST_PROXY);
   site.use((req,res,next) => {
     res.set('Referrer-Policy','same-origin');
     res.set('Cache-Control','private, no-store');

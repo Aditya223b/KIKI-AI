@@ -94,7 +94,8 @@ async function kikiServer(t) {
     await new Promise(r => setTimeout(r, 100));
   }
   const post = async (p, body) => {
-    const r = await fetch(base + '/api/' + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // As bridge.api does: the private API needs the worker's token on /api/whatsapp.
+    const r = await fetch(base + '/api/' + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-worker-token' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(p + ' HTTP ' + r.status);
     return r.json();
   };

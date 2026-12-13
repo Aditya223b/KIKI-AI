@@ -121,6 +121,6 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt'").get().n,0);
     assert.match(journeyReply(id,'tomorrow at 6 AM',true,now),/06:00/);
     queueDue(Date.parse('2026-12-14T06:00:00+05:30'));
-    assert.match(db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload,/#join=/);
+    assert.match(db.prepare("SELECT payload FROM outbound_notes WHERE type='prompt'").get().payload,/\{\{link:call\}\}/);
   } finally {await new Promise(r=>server.close(r));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

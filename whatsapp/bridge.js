@@ -59,7 +59,9 @@ export function opus(bytes) {
 export async function api(path, body) {
   const base = process.env.KIKI_API_URL || 'http://127.0.0.1:3000';
   const res = await fetch(base + '/api/' + path, {
-    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+    method: 'POST', body: JSON.stringify(body),
+    // The private API checks the worker's token on /api/whatsapp.
+    headers: { 'Content-Type': 'application/json', ...(process.env.KIKI_WORKER_TOKEN ? { Authorization: 'Bearer ' + process.env.KIKI_WORKER_TOKEN } : {}) },
     signal: AbortSignal.timeout(90000),
   });
   if (!res.ok) throw new Error(path + ' HTTP ' + res.status);

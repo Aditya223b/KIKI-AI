@@ -5,7 +5,7 @@ import { db, users } from '../db.js';
 import { onCallFinished } from './finishCall.js';
 import { latestProgress } from './mentorPlan.js';
 import { allowance } from './minutesBank.js';
-import { callLink, dashboardLink, payLink } from './callLink.js';
+import { link } from './callLink.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_outbox (
   id INTEGER PRIMARY KEY, learner TEXT NOT NULL, payload TEXT NOT NULL,
@@ -14,7 +14,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS wa_outbox (
 
 const minutes = (s) => (s < 60 ? s + ' sec' : Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' sec' : ''));
 
-// The follow-up for one learner, as WhatsApp replies ({ text }).
+// The follow-up for one learner, as WhatsApp replies ({ text }). Links are placeholders that
+// get fresh tokens when the worker claims the message.
 export function followUp(user) {
   const card = latestProgress(user);
   if (!card) return [];
@@ -25,10 +26,10 @@ export function followUp(user) {
   if (card.newPhrase) lines.push('New phrase: “' + card.newPhrase + '”');
   if (card.dial) lines.push('English dial: ' + card.dial.before + '% → ' + card.dial.after + '%');
   lines.push(bank.mode === 'trial' ? 'Free trial: ' + bank.trialCallsLeft + ' call(s) left' : 'Minutes left: ' + minutes(bank.balanceSeconds));
-  const replies = [{ text: lines.join('\n') }, { text: '📊 Your dashboard (scores, plan, minutes): ' + dashboardLink(user.id) }];
+  const replies = [{ text: lines.join('\n') }, { text: '📊 Your dashboard (scores, plan, minutes): ' + link('me') }];
   const exhausted = bank.reason && bank.reason !== 'daily_cap';
-  replies.push({ text: exhausted ? 'You’ve used your practice minutes. Here’s how to keep practising: ' + dashboardLink(user.id, '#plans') : '💳 Plans and minutes: ' + payLink(user.id, card.planUrl) });
-  if (!bank.reason) replies.push({ text: 'Next practice? Tap to talk to me 📞 ' + callLink(user.id) });
+  replies.push({ text: exhausted ? 'You’ve used your practice minutes. Here’s how to keep practising: ' + link('me', '#plans') : '💳 Plans and minutes: ' + link('pay', card.planUrl) });
+  if (!bank.reason) replies.push({ text: 'Next practice? Tap to talk to me 📞 ' + link('wacall') });
   return replies;
 }
 

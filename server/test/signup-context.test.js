@@ -40,7 +40,7 @@ test('WhatsApp login, welcome delivery, account isolation and cross-channel reca
       assert.equal(job.type,'code');
       assert.equal(job.phone,phone);
       assert.equal(job.challenge,challenge);
-      assert.equal((await post(pub.url+'/signup/verify',{challenge,code:job.payload})).status,409);
+      assert.equal((await post(pub.url+'/signup/verify',{challenge,code:job.payload})).status,401);
       assert.equal((await worker('delivered',{...job,learner})).status,200);
       assert.equal((await post(pub.url+'/signup/verify',{challenge,code:'000000'})).status,401);
       const login=await post(pub.url+'/signup/verify',{challenge,code:job.payload});
