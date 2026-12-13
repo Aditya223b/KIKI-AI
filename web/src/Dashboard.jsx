@@ -114,7 +114,7 @@ function Header({ status, minutes, payments, say }) {
         <Skeleton lines={2} />
       ) : (
         <>
-          <h1>{s?.name ? 'Hi ' + s.name + ' 👋' : 'Hi there 👋'}</h1>
+          {s?.name && <p>Hi {s.name} 👋</p>}
           {s?.moment && <p className="dash-moment">{s.moment}</p>}
           {s?.goal && <p>{s.goal}</p>}
           {days != null && days >= 0 && (
@@ -197,12 +197,6 @@ function Plan({ p }) {
   return (
     <>
       {p.steps && <><p><b>Next stop</b> · {p.next}</p><ol className="dash-weeks">{p.steps.map(step=><li key={step.title}>{step.title}{step.passed && <span className="dash-done" aria-label="Passed"> ✓</span>}</li>)}</ol></>}
-      {p.todayMission && (
-        <div className="dash-mission">
-          <small>{p.todayMission.today ? 'Today’s mission' : 'Next mission · day ' + p.todayMission.day}</small>
-          <b>{p.todayMission.title}</b>
-        </div>
-      )}
       {p.summary && <p>{p.summary}</p>}
       {p.recommendedMinutes && <p>Aim for {p.recommendedMinutes} minutes on each practice day.</p>}
       <ol className="dash-weeks">
@@ -690,8 +684,26 @@ function SignedOut({ expired }) {
 
 const FAST = ['status', 'minutes', 'progress', 'payments', 'settings', 'memory'];
 
+const destinations = [
+  ['home','Home'], ['progress','Your progress'], ['memory','Memory map'],
+  ['plans','Your practice plan'], ['settings','Your call settings'], ['data','Data and policies'],
+];
+function currentView() {
+  const hash=location.hash.slice(1);
+  if(['payments','plan'].includes(hash)) return 'plans';
+  return destinations.some(([key])=>key===hash) ? hash : 'home';
+}
+
 export default function Dashboard() {
   const [phase, setPhase] = useState('loading'); // loading | in | out
+  const [view,setView]=useState(currentView);
+  const menu=useRef(null);
+  const menuButton=useRef(null);
+  useEffect(()=>{
+    const navigate=()=>{setView(currentView());window.scrollTo(0,0);};
+    window.addEventListener('hashchange',navigate);
+    return ()=>window.removeEventListener('hashchange',navigate);
+  },[]);
   const [expired, setExpired] = useState(false);
   const [d, setD] = useState({});
 
@@ -713,7 +725,7 @@ export default function Dashboard() {
         return next;
       });
     };
-    await Promise.all([get('skip=plan', FAST), get('only=plan', ['plan'])]);
+    await Promise.all([get('skip=plan', FAST), ...(currentView()==='plans' ? [get('only=plan',['plan'])] : [])]);
   }, []);
 
   useEffect(() => {
@@ -731,13 +743,9 @@ export default function Dashboard() {
     };
   }, [load]);
 
-  // WhatsApp links end in #plans: scroll there once the plan card has rendered.
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (scrolled.current || location.hash !== '#plans' || !d.payments) return;
-    scrolled.current = true;
-    requestAnimationFrame(() => document.getElementById(d.payments.ok ? 'plans' : 'payments')?.scrollIntoView({ behavior: 'smooth' }));
-  }, [d.payments]);
+  useEffect(()=>{
+    if(view==='plans' && !d.plan && phase==='in') load();
+  },[view,d.plan,phase,load]);
   const say = sayFor(d.status?.ok ? d.status.data.comfortLanguage || 'English' : 'English');
   const updateSettings = (s) =>
     setD((prev) => ({ ...prev, settings: { ok: true, data: { ...prev.settings?.data, ...s } }, status: prev.status }));
@@ -749,21 +757,16 @@ export default function Dashboard() {
     }
   };
 
-  // Right after the first call (still on the trial), lead with scores and the memory map,
-  // then the plan card. Otherwise: minutes, today's mission, progress, memory, payments.
   const m = d.minutes?.ok ? d.minutes.data : null;
   const lead = Boolean(m && m.callsTaken === 1 && m.trial);
-  const order = lead
-    ? ['progress', 'memory', 'payments', 'minutes', 'plan', 'settings']
-    : ['minutes', 'plan', 'progress', 'memory', 'payments', 'settings'];
   const sections = {
     minutes: (
-      <Card key="minutes" id="minutes" title={m?.trial ? say('Free trial', 'मुफ़्त ट्रायल') : say('Minutes bank', 'अभ्यास के मिनट')} slice={d.minutes} retry={load}>
+      <Card key="minutes" id="minutes" title={say('My minutes bank', 'मेरे अभ्यास के मिनट')} slice={d.minutes} retry={load}>
         {(data) => <Minutes m={data} say={say} />}
       </Card>
     ),
     plan: (
-      <Card key="plan" id="plan" title="Today’s mission and your plan" slice={d.plan} retry={load} lines={5}>
+      <Card key="plan" id="plan" title="Practice timeline" slice={d.plan} retry={load} lines={5}>
         {(p) => <Plan p={p} />}
       </Card>
     ),
@@ -797,34 +800,48 @@ export default function Dashboard() {
       </Card>
     ),
     settings: (
-      <Card key="settings" id="settings" title="Call settings" slice={d.settings} retry={load} lines={4}>
+      <Card key="settings" id="settings" title="Your call settings" slice={d.settings} retry={load} lines={4}>
         {(s) => <Settings s={s} onSaved={updateSettings} />}
       </Card>
     ),
   };
 
   return (
-    <main className="learning-plan dashboard">
+    <main className="learning-plan dashboard learner-dashboard">
       <header>
-        <b>
-          Kiki<span>.</span>
-        </b>
-        Your dashboard
+        <a className="dash-brand" href="#home">Kiki</a>
+        <span className="dash-page-label">Your dashboard</span>
+        {phase==='in' && <>
+          <button ref={menuButton} className="dash-menu-button" aria-label="Dashboard menu" popovertarget="dashboard-nav" aria-controls="dashboard-nav">
+            <span aria-hidden="true">☰</span>
+          </button>
+          <nav id="dashboard-nav" ref={menu} popover="auto" aria-label="Dashboard sections">
+            {destinations.map(([key,label])=><a href={'#'+key} key={key} aria-current={view===key?'page':undefined}
+              onClick={()=>{menu.current.hidePopover();menuButton.current.focus();}}>{label}</a>)}
+          </nav>
+        </>}
       </header>
       <article>
         {phase === 'out' ? (
           <SignedOut expired={expired} />
         ) : (
           <div className="dash-grid">
+            {view==='home' && <>
+            <h1 className="dash-journey-title">You are finding your voice</h1>
             {d.status?.data?.journey && <img className="journey-card" src={d.status.data.journey.image} alt={d.status.data.journey.description}/>}
             <Header status={d.status} minutes={d.minutes} payments={d.payments} say={say} />
-            {order.map((name) => sections[name])}
+            {sections.minutes}
+            </>}
+            {['progress','memory','settings'].includes(view) && sections[view]}
+            {view==='plans' && <>{sections.payments}{sections.plan}</>}
+            {view==='data' && <>
+            <h1>Data and policies</h1>
             <footer className="dash-card dash-wide dash-footer">
               <a href="/policies">Policies: trial, minutes, refunds and your data</a>
               <a href="/mentor-api/me/export" download="kiki-my-data.json">Download my data</a>
               <LogOut />
               <DeleteData />
-            </footer>
+            </footer></>}
           </div>
         )}
       </article>
