@@ -143,3 +143,142 @@
 }
 .checkout-option{display:flex;align-items:center;gap:12px;border:1px solid #d9d6e8;border-radius:12px;margin:8px 0;padding:14px;cursor:pointer}
 .checkout-option:has(input:checked){background:#f3f1ff;border-color:#3730a3}.checkout-option span{flex:1}.checkout-option input{accent-color:#3730a3}
+/* Memory map: six cards, mobile first. */
+.memory-map-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.memory-map-heading a {
+  color: #3730a3;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.learning-plan .memory-card {
+  margin: 12px 0;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid #ddd8ee;
+}
+.learning-plan .memory-goal {
+  background: #f4f2ff;
+  border-color: #d7d2fb;
+}
+.memory-card h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+.memory-card > p,
+.memory-empty {
+  color: #504d60;
+  margin: 0.4rem 0;
+}
+.memory-goal small {
+  color: #3730a3;
+  font-weight: 600;
+}
+.memory-moment {
+  font-size: 1.1rem;
+  font-weight: 650;
+  color: #17151b !important;
+}
+.learning-plan .memory-card ul {
+  margin: 0;
+}
+.learning-plan .memory-card ul li.memory-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  border-top: 1px solid #ece9f6;
+}
+.learning-plan .memory-card ul li.memory-item:first-child {
+  border-top: 0;
+}
+.memory-item q,
+.memory-item s,
+.memory-better {
+  display: block;
+}
+.memory-item q {
+  font-weight: 600;
+}
+.memory-item s {
+  color: #8a8799;
+}
+.memory-better {
+  font-weight: 600;
+}
+.memory-item em {
+  display: block;
+  font-style: normal;
+  font-size: 0.85rem;
+  color: #3730a3;
+  margin-top: 2px;
+}
+.learning-plan .memory-item small {
+  display: block;
+  color: #77748a;
+  font-size: 0.8rem;
+  margin-top: 2px;
+}
+.memory-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7a4b00;
+  background: #ffc93c;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.memory-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.learning-plan .memory-actions button,
+.learning-plan .memory-edit button[type='button'] {
+  background: none;
+  color: #504d60;
+  border: 1px solid #ddd8ee;
+  padding: 6px 10px;
+  margin: 0;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.memory-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.memory-edit input {
+  flex: 1 1 100%;
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid #b9b2ef;
+  border-radius: 8px;
+}
+.learning-plan .memory-edit button {
+  margin: 0;
+  padding: 8px 14px;
+}
+@media (min-width: 640px) {
+  .memory-map {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 12px;
+  }
+  .memory-map > .memory-map-heading,
+  .memory-map > p,
+  .memory-map > .memory-goal {
+    grid-column: 1 / -1;
+  }
+}

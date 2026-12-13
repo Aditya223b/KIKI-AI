@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { generateJSON } from './llm.js';
 import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
 import { localLine, callLines } from './mentorI18n.js';
+import { memoryContext } from './learnerMemory.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS mentor_calls (
@@ -75,11 +76,33 @@ export function missionFor(user, now = Date.now()) {
     86400000;
   const offset = days >= 0 && days <= 3 ? 3 : 0;
   const entries = missions[category];
+  // A learning phrase the learner hasn't used for longest comes back for review.
+  const review = user.id
+    ? memoryContext(user.id).find((item) => item.type === 'phrase')?.text || null
+    : null;
   return {
     category,
     title: entries[offset],
     prompt: line(user, entries[offset + 1], entries[offset + 2]),
+    review,
   };
+}
+// "Last time you told me about Meena — how is it going?", else the last recap phrase.
+function openerReminder(user, previous, mission) {
+  const fact = memoryContext(user.id).find(
+    (item) => item.type === 'fact' && item.about && ['people', 'plans', 'work_study', 'hobbies'].includes(item.category),
+  );
+  const parts = [];
+  if (fact)
+    parts.push(line(user, `Last time you told me about ${fact.about} — how is it going?`, `पिछली बार आपने ${fact.about} के बारे में बताया था — क्या हाल है?`));
+  if (mission.review)
+    parts.push(line(user, `Today, try to use “${mission.review}”.`, `आज “${mission.review}” बोलकर देखिए।`));
+  if (!parts.length) {
+    const previousRecap = previous && db.prepare('SELECT phrases_json FROM recaps WHERE call_id=?').get(previous.id);
+    const phrase = previousRecap && JSON.parse(previousRecap.phrases_json)?.phrases?.[0];
+    if (phrase) parts.push(line(user,'Last time you practised “'+phrase+'”.','पिछली बार आपने “'+phrase+'” का अभ्यास किया था।'));
+  }
+  return parts.length ? parts.join(' ') + ' ' : '';
 }
 const normalize = (s) =>
   s
@@ -121,9 +144,7 @@ export const startExercise = db.transaction((user) => {
     const timeEn=seconds%60===0 ? (seconds/60)+' minutes' : Math.floor(seconds/60)+' min '+seconds%60+' sec';
     const timeHi=seconds%60===0 ? (seconds/60)+' मिनट' : Math.floor(seconds/60)+' मिनट '+seconds%60+' सेकंड';
     const mission = missionFor(user);
-    const previousRecap = previous && db.prepare('SELECT phrases_json FROM recaps WHERE call_id=?').get(previous.id);
-    const phrase = previousRecap && JSON.parse(previousRecap.phrases_json)?.phrases?.[0];
-    const reminder = phrase ? line(user,'Last time you practised “'+phrase+'”.','पिछली बार आपने “'+phrase+'” का अभ्यास किया था।') + ' ' : '';
+    const reminder = openerReminder(user, previous, mission);
     const text = reminder +
       line(
         user,
