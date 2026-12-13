@@ -133,6 +133,8 @@ test('settings validate, and quiet hours and pause hold back unprompted WhatsApp
   const saved = await (await send('settings', { method: 'PATCH', body: { dailyCallTime: '07:30' }, cookie: a.cookie })).json();
   assert.equal(saved.dailyCallTime, '07:30');
   assert.equal(saved.insideQuietHours, true); // default quiet hours end at 08:00
+  // This test is about daily reminders; the trial-ended offer has its own test (payments.test.js).
+  db.prepare('UPDATE wa_journey SET trial_notice=1 WHERE learner=?').run(a.id);
   const prompts = () => db.prepare("SELECT count(*) n FROM outbound_notes WHERE type='prompt' AND phone=?").get(a.phone).n;
   const at = (iso) => Date.parse(iso + '+05:30');
   const due = (when, requested = 0, keepDay = false) =>

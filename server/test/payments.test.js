@@ -17,6 +17,7 @@ const { paymentEvents } = await import('../routes/checkout.js');
 const { db, users } = await import('../db.js');
 const { quotePlans } = await import('../services/quotes.js');
 const { allowance, topupWindow } = await import('../services/minutesBank.js');
+const { queueOffers } = await import('../services/whatsappJourney.js');
 
 const day = 86400000;
 const indiaDate = (t) => new Date(t + 19800000).toISOString().slice(0, 10);
@@ -171,4 +172,44 @@ test('top-up: refused with no plan after the 7-day grace, allowed in the grace a
   assert.equal(bank.reason, null);
   assert.ok(bank.maxSeconds > 0);
   assert.equal(bank.expiresAt, endOfDay(inDays(12))); // a top-up never extends the plan
+});
+
+test('WhatsApp offers: one trial-ended message and one renewal reminder, inside the unprompted limits', async () => {
+  const offers = (phone) => db.prepare("SELECT payload FROM outbound_notes WHERE type='offer' AND phone=?").all(phone).map((r) => r.payload);
+  const journey = (who) => db.prepare("INSERT INTO wa_journey(learner,stage) VALUES(?,'ready')").run(who.id);
+  const noon = Date.parse(indiaDate(Date.now()) + 'T12:00:00+05:30');
+
+  const fresh = await learner({ phone: '+919800000201' }); // no call yet: never an offer
+  journey(fresh);
+  const ended = await learner({ trialEndedDaysAgo: 1, phone: '+919800000202' });
+  journey(ended);
+  db.prepare('UPDATE wa_journey SET paused=1 WHERE learner=?').run(ended.id);
+  queueOffers(noon);
+  assert.equal(offers(ended.phone).length, 0, 'paused');
+  db.prepare('UPDATE wa_journey SET paused=0 WHERE learner=?').run(ended.id);
+  queueOffers(noon - 12 * 3600000 + 3600000); // 1 AM: quiet hours
+  assert.equal(offers(ended.phone).length, 0, 'quiet hours');
+  queueOffers(noon);
+  queueOffers(noon + day);
+  assert.deepEqual(offers(fresh.phone), []);
+  assert.equal(offers(ended.phone).length, 1);
+  assert.match(offers(ended.phone)[0], /free trial is complete.*\/me\?wa=\S+#plans$/);
+
+  // A plan ending in under 2 days gets one reminder quoting the 30-day plan (its deadline is
+  // within the plan), and none on later days.
+  const renew = await learner({ deadlineDays: 1, phone: '+919800000203' });
+  journey(renew);
+  await webhook(row((await (await order(renew, { option: 'deadline' })).json()).id)); // clamped: 7 days
+  const ends = db.prepare('SELECT ends_at FROM minute_plans WHERE user_id=?').get(renew.id).ends_at;
+  queueOffers(ends - 3 * day);
+  assert.equal(offers(renew.phone).length, 0, 'too early');
+  db.prepare('UPDATE wa_journey SET last_prompt=? WHERE learner=?').run(indiaDate(ends - day - 10 * 3600000), renew.id);
+  queueOffers(ends - day - 10 * 3600000); // 2 PM, outside quiet hours
+  assert.equal(offers(renew.phone).length, 0, 'already had an unprompted message today');
+  queueOffers(ends - 12 * 3600000);
+  queueOffers(ends - 6 * 3600000);
+  const sent = offers(renew.phone);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /30 days of practice: 30 days · 10 min a day · ₹349/);
+  assert.match(sent[0], /nothing renews by itself/);
 });
