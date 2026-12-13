@@ -21,7 +21,9 @@ export function deliverSignups(sock, resolveLearner) {
   async function poll() {
     let delay = 2000;
     try {
-      const {job} = await request('claim',{});
+      // The linked account's phone JID can include a device suffix.
+      const sender=/^([1-9]\d{7,14})(?::\d+)?@s\.whatsapp\.net$/.exec(sock.user?.id || '')?.[1];
+      const {job} = await request('claim',{sender});
       if (job && active) {
         const [account] = await sock.onWhatsApp(job.phone.slice(1)+'@s.whatsapp.net') || [];
         if (!account?.exists) throw Error('Number unavailable');
