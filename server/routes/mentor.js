@@ -21,7 +21,7 @@ import { latestProgress, readPlan } from '../services/mentorPlan.js';
 import { config } from '../config.js';
 import { currentLearner } from '../services/learnerSession.js';
 import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
-import { buildDashboard } from '../services/dashboard.js';
+import { buildDashboard, SECTIONS } from '../services/dashboard.js';
 import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
 import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
 import { dashboardLink } from '../services/callLink.js';
@@ -173,8 +173,13 @@ router.post('/login-link',(req,res)=>{
 });
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
 // The learner's dashboard. Each section is built on its own; see services/dashboard.js.
+// ?only=plan or ?skip=plan lets the page load the slower plan separately.
 router.get('/dashboard',async(req,res,next)=>{
-  try { res.json(await buildDashboard(req.mentor)); } catch(e){ next(e); }
+  try {
+    const list=v=>String(v||'').split(',').filter(n=>SECTIONS.includes(n));
+    const only=list(req.query.only), skip=list(req.query.skip);
+    res.json(await buildDashboard(req.mentor,Date.now(),(only.length?only:SECTIONS).filter(n=>!skip.includes(n))));
+  } catch(e){ next(e); }
 });
 const LANGUAGES=['Hindi','English','Tamil','Telugu','Other'];
 const clock=/^([01]\d|2[0-3]):[0-5]\d$/;

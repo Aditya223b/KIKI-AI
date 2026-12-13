@@ -90,6 +90,10 @@ test('a failing plan or analysis leaves every other section working', async () =
   try {
     const body = await (await send('dashboard', { cookie: a.cookie })).json();
     assert.deepEqual(body.plan, { ok: false });
+    const split = await (await send('dashboard?skip=plan', { cookie: a.cookie })).json();
+    assert.equal(split.plan, undefined);
+    assert.equal(split.minutes.ok, true);
+    assert.deepEqual(Object.keys(await (await send('dashboard?only=plan', { cookie: a.cookie })).json()), ['plan']);
     for (const key of ['status', 'minutes', 'payments', 'settings', 'memory', 'progress']) assert.equal(body[key].ok, true, key);
   } finally {
     sources.readPlan = original;

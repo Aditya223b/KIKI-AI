@@ -180,17 +180,30 @@ async function section(name, build) {
   }
 }
 
-export async function buildDashboard(user, now = Date.now()) {
-  const planResult = await section('plan', () => plan(user, now));
+// The plan's recommended daily minutes if a plan has been written; never waits for the LLM.
+function savedRecommendedMinutes(userId) {
+  try {
+    return JSON.parse(db.prepare('SELECT json FROM plans WHERE user_id=?').get(userId)?.json || 'null')?.recommendedMinutes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export const SECTIONS = ['status', 'minutes', 'plan', 'progress', 'payments', 'settings', 'memory'];
+
+// `wanted` limits the sections built (the page asks for the slower plan on its own).
+export async function buildDashboard(user, now = Date.now(), wanted = SECTIONS) {
   const days = Math.max(1, daysUntil(user.deadline_date, now) ?? user.plan_length_days ?? 7);
-  const recommended = planResult.ok ? planResult.data?.recommendedMinutes : null;
-  const [statusR, minutesR, progressR, paymentsR, settingsR, memoryR] = await Promise.all([
-    section('status', () => status(user, now)),
-    section('minutes', () => minutes(user, now)),
-    section('progress', () => progress(user)),
-    section('payments', () => payments(user, now, days, recommended)),
-    section('settings', () => settings(user)),
-    section('memory', () => sources.memoryView(user.id)),
-  ]);
-  return { status: statusR, minutes: minutesR, plan: planResult, progress: progressR, payments: paymentsR, settings: settingsR, memory: memoryR };
+  const builders = {
+    status: () => status(user, now),
+    minutes: () => minutes(user, now),
+    plan: () => plan(user, now),
+    progress: () => progress(user),
+    payments: () => payments(user, now, days, savedRecommendedMinutes(user.id)),
+    settings: () => settings(user),
+    memory: () => sources.memoryView(user.id),
+  };
+  const names = SECTIONS.filter((n) => wanted.includes(n));
+  const results = await Promise.all(names.map((n) => section(n, builders[n])));
+  return Object.fromEntries(names.map((n, i) => [n, results[i]]));
 }
