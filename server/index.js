@@ -2,6 +2,7 @@ import { paymentEvents } from './routes/checkout.js';
 import mentor from './routes/mentor.js';
 import whatsapp from './routes/whatsapp.js';
 import './services/whatsappNotify.js';
+import './services/callScores.js';
 import { processBacklog } from './services/learnerMemory.js';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -4,6 +4,8 @@ import { finishExpired } from './finishCall.js';
 import { allowance } from './minutesBank.js';
 import { config } from '../config.js';
 import { generateJSON } from './llm.js';
+// Per-call scores (fluency, grammar, …) are part of the post-call analysis; see callScores.js.
+export { scoreCall, validateScores } from './callScores.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS plans (
   user_id TEXT PRIMARY KEY REFERENCES users(id), page_token TEXT NOT NULL UNIQUE,

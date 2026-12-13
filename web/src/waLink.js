@@ -5,7 +5,7 @@ export async function signInFromLink() {
   const token = params.get('wa');
   if (!token) return null;
   params.delete('wa');
-  history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : ''));
+  history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
   const r = await fetch('/mentor-api/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
   if (!r.ok) throw Object.assign(Error('link_expired'), { linkExpired: true });
   return r.json();

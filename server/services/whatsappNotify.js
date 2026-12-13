@@ -5,7 +5,7 @@ import { db, users } from '../db.js';
 import { onCallFinished } from './finishCall.js';
 import { latestProgress } from './mentorPlan.js';
 import { allowance } from './minutesBank.js';
-import { callLink, planLink, payLink } from './callLink.js';
+import { callLink, dashboardLink, payLink } from './callLink.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS wa_outbox (
   id INTEGER PRIMARY KEY, learner TEXT NOT NULL, payload TEXT NOT NULL,
@@ -25,9 +25,9 @@ export function followUp(user) {
   if (card.newPhrase) lines.push('New phrase: “' + card.newPhrase + '”');
   if (card.dial) lines.push('English dial: ' + card.dial.before + '% → ' + card.dial.after + '%');
   lines.push(bank.mode === 'trial' ? 'Free trial: ' + bank.trialCallsLeft + ' call(s) left' : 'Minutes left: ' + minutes(bank.balanceSeconds));
-  const replies = [{ text: lines.join('\n') }, { text: '📅 Your plan: ' + planLink(user.id, card.planUrl) }];
+  const replies = [{ text: lines.join('\n') }, { text: '📊 Your dashboard (scores, plan, minutes): ' + dashboardLink(user.id) }];
   const exhausted = bank.reason && bank.reason !== 'daily_cap';
-  replies.push({ text: (exhausted ? 'You’ve used your practice minutes. Choose a plan to keep practising: ' : '💳 Plans and minutes: ') + payLink(user.id, card.planUrl) });
+  replies.push({ text: exhausted ? 'You’ve used your practice minutes. Here’s how to keep practising: ' + dashboardLink(user.id, '#plans') : '💳 Plans and minutes: ' + payLink(user.id, card.planUrl) });
   if (!bank.reason) replies.push({ text: 'Next practice? Tap to talk to me 📞 ' + callLink(user.id) });
   return replies;
 }
