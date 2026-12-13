@@ -1,6 +1,5 @@
 import { keywordGoal, deadline } from '../services/goalInputs.js';
 export { keywordGoal, deadline };
-import { session } from './enrollment.js';
 import express from 'express';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { db, users, messages } from '../db.js';
@@ -20,6 +19,8 @@ import { sourceFor } from '../services/source.js';
 import { readCallToken } from '../services/callLink.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
 import { config } from '../config.js';
+import { currentLearner } from '../services/learnerSession.js';
+import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -34,12 +35,7 @@ const router=express.Router();
 router.use(express.json({limit:'12kb'}));
 router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
 const digest=v=>createHash('sha256').update(v).digest('hex');
-function current(req) {
-  const learner=session(req);
-  if (learner) return users.get(learner);
-  const key=/(?:^|;\s*)kiki_mentor=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
-  return key && db.prepare('SELECT u.* FROM users u JOIN mentor_sessions s ON s.user_id=u.id WHERE s.digest=? AND s.expires>?').get(digest(key),Date.now());
-}
+const current=currentLearner;
 function snapshot(user) {
   if (!user) return {step:0};
   const progress = latestProgress(user);
@@ -148,6 +144,17 @@ export async function answerStep(u,b){
 }
 router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
 router.use('/plans/:token/checkout',checkout);
+// The signed-in learner's own memory map. Never takes a user id from the request.
+router.get('/memory',(req,res)=>res.json(memoryView(req.mentor.id)));
+router.get('/memory/export',(req,res)=>{
+  res.set('Content-Disposition','attachment; filename="kiki-memory.json"');
+  res.type('application/json').send(JSON.stringify(memoryView(req.mentor.id),null,2));
+});
+router.patch('/memory/fact/:id',(req,res)=>{
+  const result=editFact(req.mentor.id,Number(req.params.id),req.body?.text);
+  res.sendStatus(result==='ok'?204:result==='invalid'?422:404);
+});
+router.delete('/memory/:kind/:id',(req,res)=>res.sendStatus(forgetItem(req.mentor.id,req.params.kind,Number(req.params.id))?204:404));
 router.post('/answer',async(req,res,next)=>{
   try { const [status,body]=await answerStep(req.mentor,req.body||{}); body?res.status(status).json(body):res.sendStatus(status); }
   catch(e){next(e);}

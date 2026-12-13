@@ -366,3 +366,66 @@ export function memoryContext(userId) {
   if (topic) items.push({ type: 'topic', text: topic.fact });
   return items.slice(0, 10);
 }
+
+// ---- The learner's own view of their map (GET /mentor-api/memory) ----
+const dayOf = (iso) => (iso ? indiaDay(Date.parse(iso)) : null);
+export function memoryView(userId) {
+  const u = db.prepare('SELECT goal_text, goal_category, moment_text, moment_date, deadline_date FROM users WHERE id = ?').get(userId) || {};
+  const today = indiaDay();
+  const daysLeft = u.deadline_date ? Math.round((Date.parse(u.deadline_date) - Date.parse(today)) / 86400000) : null;
+  const facts = db
+    .prepare('SELECT f.id, f.fact, f.category, f.about, f.created_at, c.started_at FROM memory_facts f LEFT JOIN calls c ON c.id = f.call_id AND c.user_id = f.user_id WHERE f.user_id = ? ORDER BY f.id DESC')
+    .all(userId);
+  const phrases = db
+    .prepare('SELECT p.*, c.started_at FROM learner_phrases p LEFT JOIN calls c ON c.id = p.first_call_id WHERE p.user_id = ? ORDER BY coalesce(p.last_used_at, p.created_at) DESC, p.id DESC')
+    .all(userId)
+    .map((p) => ({ id: p.id, phrase: p.phrase, status: p.status, uses: p.uses, days: parse(p.days, []).length, fromCall: dayOf(p.started_at || p.created_at) }));
+  const patterns = db
+    .prepare("SELECT * FROM learner_patterns WHERE user_id = ? AND status = 'open' ORDER BY count DESC, last_seen_at DESC")
+    .all(userId)
+    .map((p) => ({ id: p.id, kind: p.kind, said: p.said, better: p.better, count: p.count, fromCall: dayOf(p.last_seen_at) }));
+  const updatedAt = db.prepare('SELECT max(memory_processed_at) at FROM calls WHERE user_id = ?').get(userId).at || null;
+  return {
+    goal: {
+      text: u.goal_text || null,
+      category: u.goal_category || null,
+      moment: u.moment_text || null,
+      momentDate: u.moment_date || null,
+      deadline: u.deadline_date || null,
+      daysLeft,
+    },
+    world: facts
+      .filter((f) => f.category !== 'topic')
+      .map((f) => ({ id: f.id, fact: f.fact, category: f.category || 'about_me', about: f.about, fromCall: dayOf(f.started_at || f.created_at) })),
+    learning: phrases.filter((p) => p.status === 'learning').map(({ status, ...p }) => p),
+    owned: phrases.filter((p) => p.status === 'owned').map(({ status, ...p }) => p),
+    patterns,
+    topics: facts.filter((f) => f.category === 'topic').map((f) => ({ id: f.id, fact: f.fact, fromCall: dayOf(f.started_at || f.created_at) })),
+    updatedAt,
+  };
+}
+
+// Edits one of the learner's own facts. Returns 'ok', 'invalid' or 'not_found'.
+export function editFact(userId, id, text) {
+  const fact = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (fact.length < 2 || fact.length > 160 || isSensitive(fact)) return 'invalid';
+  const changed = db.prepare('UPDATE memory_facts SET fact = ? WHERE id = ? AND user_id = ?').run(fact, id, userId).changes;
+  return changed ? 'ok' : 'not_found';
+}
+
+// Deletes one of the learner's own items for good: it is remembered as forgotten, so a later
+// call never files the same fact, phrase or pattern again.
+const DELETABLE = {
+  fact: { table: 'memory_facts', key: (r) => r.fact },
+  phrase: { table: 'learner_phrases', key: (r) => r.phrase },
+  pattern: { table: 'learner_patterns', key: (r) => r.kind + '|' + r.better },
+};
+export const forgetItem = db.transaction((userId, kind, id) => {
+  const spec = DELETABLE[kind];
+  if (!spec) return false;
+  const row = db.prepare(`SELECT * FROM ${spec.table} WHERE id = ? AND user_id = ?`).get(id, userId);
+  if (!row) return false;
+  db.prepare('INSERT OR IGNORE INTO memory_forgotten (user_id, kind, key) VALUES (?, ?, ?)').run(userId, kind, spec.key(row).toLowerCase());
+  db.prepare(`DELETE FROM ${spec.table} WHERE id = ? AND user_id = ?`).run(id, userId);
+  return true;
+});
