@@ -22,12 +22,14 @@ import ttsRouter from './routes/tts.js';
 import { landingServer } from './public.js';
 import { protectPrivateApi } from './services/privateApi.js';
 import { startCallWatch } from './services/callWatch.js';
+import { startRetention } from './services/retention.js';
 import { enrollment, workerJobs } from './routes/enrollment.js';
 
 import { startContextIndex } from './services/context.js';
 startContextIndex();
 // End calls at 0 minutes left, and close calls whose browser went away (charging only the time used).
 startCallWatch();
+startRetention();
 // File any English-coaching call from the last day that ended before its memory job ran.
 processBacklog().catch((e) => console.error('[memory] backlog failed', e));
 const app = express();

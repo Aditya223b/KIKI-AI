@@ -216,6 +216,8 @@ test('DELETE /me removes every row about the learner and the session', async () 
   assert.equal((await send('dashboard', { cookie: a.cookie })).status, 401);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'learner_transcripts%'").all();
   for (const { name } of tables) {
+    // wa_forget holds only the id, until the WhatsApp worker confirms it wiped its own rows.
+    if (name === 'wa_forget') continue;
     for (const { name: col } of db.prepare(`PRAGMA table_info("${name}")`).all()) {
       const hit = db.prepare(`SELECT count(*) n FROM "${name}" WHERE "${col}" IN (?,?)`).get(a.id, a.phone).n;
       assert.equal(hit, 0, name + '.' + col);

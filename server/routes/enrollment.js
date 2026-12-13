@@ -8,6 +8,7 @@ import { rules } from '../services/policy.js';
 import { setSessionCookie } from '../services/cookies.js';
 import { renderLinks } from '../services/callLink.js';
 import { logOutbound } from '../services/messaging.js';
+import '../services/learnerAccount.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -201,5 +202,24 @@ workerJobs.post('/outbox/claim', (_req,res) => {
 workerJobs.post('/outbox/delivered', (req,res) => {
   const {id,lease} = req.body || {};
   const gone = db.prepare('DELETE FROM wa_outbox WHERE id=? AND lease=?').run(id,lease).changes;
+  res.sendStatus(gone ? 204 : 409);
+});
+
+// "Delete my data", the worker's half: it claims a deleted learner's id, wipes its own
+// learner_chat, peer_alias and handled rows for it, then confirms, and the id is gone here too.
+workerJobs.post('/forget/claim', (_req,res) => {
+  const now = Date.now();
+  const job = db.transaction(() => {
+    const row = db.prepare('SELECT id,learner FROM wa_forget WHERE available<=? ORDER BY id LIMIT 1').get(now);
+    if (!row) return null;
+    row.lease = token();
+    db.prepare('UPDATE wa_forget SET available=?, lease=? WHERE id=?').run(now+90000,row.lease,row.id);
+    return row;
+  })();
+  res.json({job});
+});
+workerJobs.post('/forget/done', (req,res) => {
+  const {id,lease} = req.body || {};
+  const gone = db.prepare('DELETE FROM wa_forget WHERE id=? AND lease=?').run(id,lease).changes;
   res.sendStatus(gone ? 204 : 409);
 });

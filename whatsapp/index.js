@@ -1,4 +1,4 @@
-import { deliverOutbox, deliverSignups } from './enrollment.js';
+import { deliverOutbox, deliverSignups, forgetIn, forgetLearners } from './enrollment.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -91,7 +91,7 @@ async function connect() {
       console.log('On Kiki’s phone open WhatsApp → Linked devices → Link a device. Scan privately.');
       qrcode.generate(qr, { small: true });
     }
-    if (connection === 'open') { retry = 1000; stopDelivery(); const stops = [deliverSignups(sock,resolveLearner), deliverOutbox(sock,chatFor)]; stopDelivery = () => stops.forEach(stop => stop()); console.log('Kiki is connected. Send a direct message from a second number.'); }
+    if (connection === 'open') { retry = 1000; stopDelivery(); const stops = [deliverSignups(sock,resolveLearner), deliverOutbox(sock,chatFor), forgetLearners(learner => forgetIn(db, learner))]; stopDelivery = () => stops.forEach(stop => stop()); console.log('Kiki is connected. Send a direct message from a second number.'); }
     if (connection === 'close') {
       stopDelivery();
       const status = lastDisconnect?.error?.output?.statusCode;

@@ -232,3 +232,52 @@ test('after each call the progress card, plan link and payment link arrive on Wh
   assert.match(ask, /\/pay\?wa=/);
   assert.doesNotMatch(ask, /\/call\?wa=/);
 });
+
+test('a long voice note is cut into clips in memory: no audio file is written', async t => {
+  const { transcribe, opus, wav } = await import('./bridge.js');
+  const { readdirSync } = await import('node:fs');
+  const prior = process.env.SARVAM_API_KEY;
+  process.env.SARVAM_API_KEY = 'fixture-key';
+  t.after(() => { if (prior === undefined) delete process.env.SARVAM_API_KEY; else process.env.SARVAM_API_KEY = prior; });
+  // 60 s of a quiet tone, encoded as WhatsApp sends it (Ogg Opus).
+  const pcm = Buffer.alloc(60 * 16000 * 2);
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(2000 * Math.sin(i / 10)), i * 2);
+  const note = await opus(wav(pcm));
+  const before = readdirSync(tmpdir()).filter(n => n.startsWith('kiki-stt-')).length;
+  const clips = [];
+  t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    const file = request.body.get('file');
+    assert.equal(file.type, 'audio/wav');
+    clips.push(Buffer.from(await file.arrayBuffer()).length);
+    return Response.json({ transcript: 'part' + clips.length });
+  });
+  assert.equal(await transcribe(note, 'audio/ogg; codecs=opus', 0), 'part1 part2 part3');
+  assert.equal(clips.length, 3); // 28 s + 28 s + about 4 s
+  assert.ok(clips[0] > 28 * 16000 * 2);
+  assert.equal(readdirSync(tmpdir()).filter(n => n.startsWith('kiki-stt-')).length, before);
+});
+
+test('delete my data: the worker wipes its own rows for a deleted learner, then confirms', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { forgetIn, forgetOnce } = await import('./enrollment.js');
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE handled (peer TEXT, message TEXT, PRIMARY KEY(peer,message)); CREATE TABLE learner_chat (learner TEXT PRIMARY KEY, jid TEXT NOT NULL); CREATE TABLE peer_alias (phone TEXT PRIMARY KEY, learner TEXT NOT NULL)');
+  for (const who of ['gone', 'stays']) {
+    db.prepare('INSERT INTO handled VALUES (?,?)').run(who, 'm1');
+    db.prepare('INSERT INTO learner_chat VALUES (?,?)').run(who, who + '@lid');
+    db.prepare('INSERT INTO peer_alias VALUES (?,?)').run(who + '@s.whatsapp.net', who);
+  }
+  const calls = [];
+  const request = async (path, body) => {
+    calls.push([path, body]);
+    return path === 'forget/claim' ? { job: calls.length > 2 ? null : { id: 7, lease: 'L', learner: 'gone' } } : {};
+  };
+  assert.equal(await forgetOnce({ request, forget: learner => forgetIn(db, learner) }), true);
+  assert.deepEqual(calls[1], ['forget/done', { id: 7, lease: 'L' }]);
+  for (const table of ['handled', 'learner_chat', 'peer_alias']) {
+    const col = table === 'handled' ? 'peer' : 'learner';
+    assert.equal(db.prepare(`SELECT count(*) n FROM ${table} WHERE ${col}='gone'`).get().n, 0);
+    assert.equal(db.prepare(`SELECT count(*) n FROM ${table} WHERE ${col}='stays'`).get().n, 1);
+  }
+  assert.equal(await forgetOnce({ request, forget: () => assert.fail() }), false);
+});

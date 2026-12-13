@@ -23,7 +23,7 @@ import { currentLearner } from '../services/learnerSession.js';
 import { memoryView, editFact, forgetItem } from '../services/learnerMemory.js';
 import { buildDashboard, SECTIONS } from '../services/dashboard.js';
 import { journeySettings, saveJourneySettings, inQuietHours } from '../services/whatsappJourney.js';
-import { deleteLearner, policies, phoneDigest } from '../services/learnerAccount.js';
+import { deleteLearner, exportLearner, policies, phoneDigest } from '../services/learnerAccount.js';
 import { link, linkLifetime } from '../services/callLink.js';
 import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
@@ -223,6 +223,12 @@ router.patch('/settings',(req,res)=>{
 router.delete('/me',(req,res)=>{
   deleteLearner(req.mentor.id);
   clearSessionCookies(res).sendStatus(204);
+});
+// "Download my data": profile, memory map, scores, calls (dates and minutes) and payments.
+router.get('/me/export',(req,res)=>{
+  res.set('Content-Disposition','attachment; filename="kiki-my-data.json"');
+  res.set('Cache-Control','no-store');
+  res.type('application/json').send(JSON.stringify(exportLearner(req.mentor.id,memoryView(req.mentor.id)),null,2));
 });
 router.use('/plans/:token/checkout',checkout);
 // The signed-in learner's own memory map. Never takes a user id from the request.
