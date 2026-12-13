@@ -24,9 +24,9 @@ function retryDelayMs(data, text) {
   return m ? Math.ceil(Number(m[1] || m[2]) * 1000) : null;
 }
 
-export async function post(url, headers, body) {
+export async function post(url, headers, body, deadline) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), deadline ? Math.max(1,deadline-Date.now()) : TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -72,7 +72,7 @@ function alternate(messages) {
 
 // ---- Providers. Each returns { text, inputTokens, outputTokens }. ----
 const providers = {
-  async gemini({ system, messages, schema, temperature, maxTokens }) {
+  async gemini({ system, messages, schema, temperature, maxTokens, deadline }) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.llm.model)}:generateContent`;
     const body = {
       systemInstruction: { parts: [{ text: system }] },
@@ -87,13 +87,13 @@ const providers = {
     };
     let data;
     try {
-      data = await post(url, { 'x-goog-api-key': config.llm.apiKey }, body);
+      data = await post(url, { 'x-goog-api-key': config.llm.apiKey }, body,deadline);
     } catch (e) {
       // Older/other models may not accept thinkingLevel: retry once without it.
       if (e.status === 400 && /thinking/i.test(e.message)) {
         delete body.generationConfig.thinkingConfig;
         countRequest({ ok: false });
-        data = await post(url, { 'x-goog-api-key': config.llm.apiKey }, body);
+        data = await post(url, { 'x-goog-api-key': config.llm.apiKey }, body,deadline);
       } else throw e;
     }
     const cand = data?.candidates?.[0];
@@ -103,7 +103,7 @@ const providers = {
     return { text, inputTokens: u.promptTokenCount || 0, outputTokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) };
   },
 
-  async openai({ system, messages, temperature, maxTokens }) {
+  async openai({ system, messages, temperature, maxTokens, deadline }) {
     const data = await post(
       'https://api.openai.com/v1/chat/completions',
       { Authorization: `Bearer ${config.llm.apiKey}` },
@@ -113,7 +113,7 @@ const providers = {
         max_tokens: maxTokens,
         response_format: { type: 'json_object' },
         messages: [{ role: 'system', content: system }, ...alternate(messages).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }))],
-      },
+      },deadline,
     );
     return {
       text: data?.choices?.[0]?.message?.content || '',
@@ -122,7 +122,7 @@ const providers = {
     };
   },
 
-  async anthropic({ system, messages, temperature, maxTokens }) {
+  async anthropic({ system, messages, temperature, maxTokens, deadline }) {
     const data = await post(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': config.llm.apiKey, 'anthropic-version': '2023-06-01' },
@@ -132,7 +132,7 @@ const providers = {
         ...(/^claude-haiku-5-5/.test(config.llm.model) ? {} : { temperature }),
         system,
         messages: alternate(messages).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
-      },
+      },deadline,
     );
     return {
       text: (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''),
@@ -178,22 +178,24 @@ export async function generateJSON({ system, messages, schema, purpose, maxToken
   if (!config.llm.enabled) throw new LlmError('LLM key not set');
   if (dailyLimitReached()) throw new LlmError('LLM_DAILY_LIMIT reached', { rateLimited: true });
   const call = providers[config.llm.provider];
+  const interactive=['call-onboarding','adaptive-call','mentor-pattern'].includes(purpose);
+  const deadline=interactive ? Date.now()+6000 : null;
   let raw = '';
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= (interactive?1:2); attempt++) {
     const t0 = Date.now();
     let out;
     try {
-      out = await call({ system, messages, schema, temperature, maxTokens });
+      out = await call({ system, messages, schema, temperature, maxTokens, deadline });
     } catch (e) {
       const today = countRequest({ ok: false, rateLimited: e.rateLimited });
       console.warn(`[llm] ${config.llm.provider} ${purpose} failed (${e.status || ''} ${e.message.slice(0, 160)}) · ${today} requests today`);
       // Per-minute limit with a short wait: wait it out and try once more.
-      if (e.perMinute && attempt === 1 && (e.retryAfterMs ?? 3000) <= 8000) {
+      if (!interactive && e.perMinute && attempt === 1 && (e.retryAfterMs ?? 3000) <= 8000) {
         await new Promise((r) => setTimeout(r, (e.retryAfterMs ?? 3000) + 200));
         continue;
       }
       // "Model overloaded" (500/503) is usually gone a moment later: try once more.
-      if ((e.status === 503 || e.status === 500) && attempt === 1) {
+      if (!interactive && (e.status === 503 || e.status === 500) && attempt === 1) {
         await new Promise((r) => setTimeout(r, 600));
         continue;
       }

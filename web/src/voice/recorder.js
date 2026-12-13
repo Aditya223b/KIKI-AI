@@ -20,7 +20,7 @@ export async function openMic() {
   const buf = new Float32Array(analyser.fftSize);
 
   return {
-    stream,
+    stream, context:ctx, source,
     // Root-mean-square loudness of the latest audio frame (0 … ~0.5).
     level() {
       analyser.getFloatTimeDomainData(buf);

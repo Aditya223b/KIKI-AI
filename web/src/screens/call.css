@@ -1,7 +1,7 @@
 .kiki-call {
   isolation: isolate;
   overflow: hidden;
-  background-color: #e9a4ab;
+  background-color: #252421;
 }
 .kiki-call::before {
   content: "";
@@ -14,8 +14,8 @@
 .kiki-call-heading {
   padding-top: max(1rem, env(safe-area-inset-top));
   text-align: center;
-  color: #412538;
-  background: linear-gradient(#f4c1c8 35%, transparent);
+  color: white;
+  background: linear-gradient(rgb(0 0 0 / 54%), transparent);
 }
 .kiki-call-heading h1 {
   font: 2.8rem/1.15 Georgia, serif;
@@ -31,6 +31,10 @@
   margin: auto auto 0;
   padding-top: 1rem;
   border-radius: 1.75rem 1.75rem 0 0;
-  background: #432b3c;
+  background: rgb(30 29 27 / 94%);
   scrollbar-width: thin;
+}
+
+@media (max-aspect-ratio: 3/4) {
+  .kiki-call::before { background-size: cover; background-position: center 26%; }
 }

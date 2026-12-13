@@ -236,6 +236,7 @@ function speakItem(item, attempt, candidates) {
   const markStarted = (how) => {
     if (!mine() || current.startedAt) return;
     current.startedAt = performance.now();
+    item.onAudible?.();
     current.startedBy = how;
     lastGood = voice ? voice.name : ''; // remember what works on this device
     clearTimeout(watchdog);
@@ -304,7 +305,8 @@ function retry(item, attempt, candidates, utter) {
   current = { ...current, utter: null }; // ignore late events from the abandoned utterance
   if (attempt + 1 >= candidates.length) return fail(item, engineStuck ? 'engine_stuck' : 'stuck');
   synth.cancel();
-  setTimeout(() => speakItem(item, attempt + 1, candidates), 400);
+  const epoch=generation;
+  setTimeout(() => {if(epoch===generation) speakItem(item, attempt + 1, candidates);}, 400);
 }
 
 // ---- Kiki's natural voice (Gemini / Sarvam TTS via the server) ----
@@ -339,6 +341,7 @@ if (audioEl && typeof document !== 'undefined') {
 }
 
 function fetchAudio(text, { cacheOnly = false } = {}) {
+  if (cacheOnly && audioCache.has(text)) return audioCache.get(text);
   const key = `${cacheOnly ? 'c:' : ''}${text}`;
   if (audioCache.has(key)) return audioCache.get(key);
   const job = fetch(location.pathname==='/call'?'/mentor-api/tts':'/api/tts', {
@@ -367,12 +370,16 @@ function fetchAudio(text, { cacheOnly = false } = {}) {
   return job;
 }
 
+export function warmVoice(text) {
+  if (useNatural({})) return fetchAudio(text);
+}
 function playAudioItem(item, url) {
   current = { ...item, audio: true, startedAt: 0, estMs: estimateMs(item.text) };
   const mine = () => current?.id === item.id && current?.audio;
   audioEl.onplaying = () => {
     if (!mine()) return;
     current.startedAt = performance.now();
+    item.onAudible?.();
     emit();
   };
   audioEl.ontimeupdate = () => {
@@ -398,13 +405,16 @@ function playAudioItem(item, url) {
   });
 }
 
+let generation = 0;
 let starting = false;
 function playNext() {
   if (current || starting || !queue.length) return;
+  const epoch=generation;
   const item = queue[0];
   if (useNatural(item)) {
     starting = true;
     fetchAudio(item.text, { cacheOnly: item.optional }).then((url) => {
+      if(epoch!==generation) return;
       starting = false;
       if (queue[0] !== item || current) {
         // Stopped, or replaced by newer notes while this one was downloading.
@@ -426,6 +436,7 @@ function playNext() {
   starting = true;
   synth.cancel();
   setTimeout(() => {
+    if(epoch!==generation) return;
     starting = false;
     if (current || !queue.length) return settleIfIdle();
     const next = queue.shift();
@@ -445,6 +456,8 @@ export function play(items) {
 
 // Returns true if something had to be cancelled.
 export function stop() {
+  generation++;
+  starting=false;
   queue = [];
   clearTimers();
   let busy = false;

@@ -1,6 +1,4 @@
-// Live voice call with Kiki.
-// Turn-taking: Kiki speaks first → mic opens → SILENCE_END_MS of silence ends your turn →
-// Kiki thinks → Kiki replies → mic reopens. The mic is never open while Kiki speaks.
+// Live voice call with echo-cancelled microphone capture and interruptible replies.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import './call.css';
@@ -8,6 +6,7 @@ import LanguageDial from '../components/LanguageDial.jsx';
 import * as player from '../voice/player.js';
 import { browserSttSupported } from '../voice/browserStt.js';
 import { isAndroid, openMic } from '../voice/recorder.js';
+import { listenDuringReply } from '../voice/bargeIn.js';
 import { listenForTurn } from '../voice/turn.js';
 import { transcribeTurn } from '../voice/serverStt.js';
 import { localize } from '../mentorI18n.js';
@@ -15,7 +14,7 @@ import { localize } from '../mentorI18n.js';
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
 const TIME_UP_LINE = "Time's up for today! Let’s talk again soon. Bye!";
 const SILENCE_PROMPT_MS = 6000; // plan: no speech for 6 s → "take your time"; 12 s → easier question
-const FILLER_AFTER_MS = 1600; // Kiki says "Achha…" if the AI takes longer than this
+const FILLER_AFTER_MS = 1050; // Kiki says "Achha…" if the AI takes longer than this
 
 // Kiki's fixed lines on the call, in the mix each pair uses.
 const CALL_LINES = {
@@ -135,7 +134,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
     toastTimer.current = setTimeout(() => setUnlockToast(null), 3500);
   };
   const langs = listenLangs(user);
-  const lines = { ...(CALL_LINES[user.mother_tongue] || CALL_LINES.Hindi), easyQuestion: EASY_QUESTION[user.pair] || EASY_QUESTION['hi-en'] };
+  const lines = { ...(CALL_LINES[user.comfort_language || user.mother_tongue] || CALL_LINES.English), easyQuestion: EASY_QUESTION[user.pair] || EASY_QUESTION['hi-en'] };
   const [helpline, setHelpline] = useState(null);
   const [lang, setLang] = useState(langs[0]);
 
@@ -254,7 +253,52 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         setLang(langRef.current);
       };
       setExerciseLang(start.stage);
-      await kikiSays(start.kiki);
+      let pendingSpeech=null, nudgeTimer=null, nudging=false, lastNudge=-Infinity;
+      let speechEnded=null;
+      const nudge=lines.fillers[0];
+      player.warmVoice(nudge);
+      function cancelNudge(){
+        clearTimeout(nudgeTimer);
+        if(nudging){ nudging=false;player.stop(); }
+      }
+      function beginWait(){
+        cancelNudge();
+        if(performance.now()-lastNudge<20000) return;
+        nudgeTimer=setTimeout(()=>{
+          if(!live() || mutedRef.current || timeUpRef.current) return;
+          nudging=true;
+          void player.speak({id:'filler',text:nudge,optional:true,onAudible:()=>{
+            lastNudge=performance.now();
+            console.info('[kiki-call] acknowledgment ms',Math.round(lastNudge-speechEnded));
+          }});
+        },FILLER_AFTER_MS);
+      }
+      function speechParts(text){
+        const split=text.match(/^(.{8,}?[.!?।])\s+([\s\S]+)$/);
+        return split && text.length>90 ? split.slice(1) : [text];
+      }
+      async function speakReply(msg,interruptible){
+        setPhase('kiki');
+        let listening=null;
+        if(interruptible && serverVoice && micRef.current && !mutedRef.current){
+          listening=listenDuringReply(micRef.current,()=>{
+            if(!live() || mutedRef.current || timeUpRef.current) return;
+            player.stop();setPhase('listening');
+          });
+          listenerRef.current=listening;
+        }
+        const parts=speechParts(msg.text);
+        await player.speak(parts.map((text,i)=>({id:'call-'+msg.id+'-'+i,text,onAudible:()=>{
+          if(i===0 && speechEnded!==null) console.info('[kiki-call] reply audio ms',Math.round(performance.now()-speechEnded));
+        }})));
+        if(listening?.heard() && live() && !mutedRef.current && !timeUpRef.current) pendingSpeech=listening;
+        else {listening?.abort();if(listenerRef.current===listening)listenerRef.current=null;}
+      }
+      // Warm the next likely lines while the learner is listening, using the selected voice.
+      if(start.stage==='onboarding' && user.comfort_language==='English'){
+        for(const text of ['What would you like English to help you do?','Is there a date or a milestone you have in mind?','How many days a week would you like us to chat?']) player.warmVoice(text);
+      }
+      await speakReply(start.kiki,!start.action);
       if (start.action === 'show_helpline') {
         setHelpline({ name: 'Tele-MANAS', number: '14416' });
         setPhase('paused');
@@ -276,21 +320,22 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         }
 
         // Small gap so the tail of Kiki's voice isn't picked up as the user speaking.
-        await new Promise((r) => setTimeout(r, 300));
+        if(!pendingSpeech && !serverVoice) await new Promise((r) => setTimeout(r, 150));
         if (!live()) return;
         setPhase('listening');
         setInterim('');
         let resolveInput;
         const input = new Promise(resolve => { resolveInput = resolve; });
         typedTurn.current = text => resolveInput({text,typed:true});
-        const listener = voiceAvailable ? listenForTurn({
+        const listener = pendingSpeech || (voiceAvailable ? listenForTurn({
           record:serverVoice,useStt:!serverVoice,
           lang: langRef.current,
           mic: micRef.current,
-          silenceEndMs: start.silenceEndMs,
+          silenceEndMs: serverVoice ? 850 : start.silenceEndMs,
           onLevel: setLevel,
           onInterim: setInterim,
-        }) : { done: input, abort: () => resolveInput({aborted:true}), heard: () => false };
+        }) : { done: input, abort: () => resolveInput({aborted:true}), heard: () => false });
+        pendingSpeech=null;
         listenerRef.current = listener;
         // Silence handling: no sound at all for 6 s → a gentle prompt.
         const silenceTimer =
@@ -302,6 +347,10 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         listenerRef.current = null;
         setLevel(0);
         if (!live()) return;
+        if(!turn.aborted && (turn.heardSpeech || turn.text)){
+          speechEnded=performance.now()-(serverVoice && !turn.typed ? 850 : 0);
+          beginWait();
+        }
         if (serverVoice && !turn.aborted && !turn.typed && turn.heardSpeech) {
           try {
             if (!turn.audioBlob?.size) throw Error('empty recording');
@@ -309,6 +358,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
             turn.text=await transcribeTurn(turn.audioBlob,start.callId);
             turn.noise=!turn.text;
           } catch {
+            cancelNudge();
             serverVoice=false;
             voiceAvailable=browserSttSupported;
             if(isAndroid){micRef.current?.close();micRef.current=null;}
@@ -338,21 +388,15 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           continue;
         }
         if (turn.aborted) continue; // muted or language switched: listen again
-        if (!turn.text && !turn.noise) continue; // nothing heard at all
+        if (!turn.text && !turn.noise) {cancelNudge();continue;} // nothing heard at all
 
         if (turn.text) addCaption({ id: `u-${Date.now()}`, role: 'user', text: turn.text });
         setInterim('');
         setPhase('thinking');
-        // If the AI is slow, Kiki fills the gap with a short "Achha…" instead of silence.
-        let filler = null;
-        const fillerTimer = setTimeout(() => {
-          const pick = lines.fillers[Math.floor(Math.random() * lines.fillers.length)];
-          filler = player.speak({ id: 'filler', text: pick, optional: true }); // skipped if not instantly available
-        }, FILLER_AFTER_MS);
         let res;
         try {
           const payload = {
-            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,responseMs:turn.responseMs,speechMs:turn.speechMs}),
+            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs}),
             text: turn.text,
             sttConfidence: turn.confidence,
             noise: turn.noise || undefined,
@@ -372,14 +416,19 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           pendingPrompts = [];
           silenceStage = 0;
         } catch (e) {
-          clearTimeout(fillerTimer);
+          cancelNudge();
           if (e.status === 409) return endRef.current('closed');
           addCaption({ id: `e-${Date.now()}`, role: 'system', text: 'Connection problem — say that again?' });
           continue;
         }
-        clearTimeout(fillerTimer);
-        if (filler) await filler; // let "Achha…" finish before the reply
-        if (!live()) return;
+        if(live() && !res.action){
+          const parts=speechParts(res.text);
+          const firstAudio=player.warmVoice(parts[0]);
+          if(parts[1]) player.warmVoice(parts[1]);
+          await firstAudio;
+        }
+        cancelNudge();
+        if (!live() || timeUpRef.current) {if(!live()) return;continue;}
         if (typeof res.dial === 'number') setDial(res.dial);
         if (res.struggling) {
           addCaption({ id: `d-${Date.now()}`, role: 'system', text: `Kiki will use a bit more ${user.mother_tongue} for the rest of this call.` });
@@ -396,7 +445,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         addCaption({ id: res.kikiMessageId, role: 'kiki', text: res.text, recasts: res.recasts });
         if (res.llmError === 'quota') addCaption({ id: `q-${Date.now()}`, role: 'system', text: 'The AI’s daily quota is used up, so Kiki is ending the call.' });
         else if (res.llmError === 'error') addCaption({ id: `q-${Date.now()}`, role: 'system', text: 'The AI didn’t answer in time; Kiki asked you to repeat.' });
-        await kikiSays({ id: res.kikiMessageId, text: res.text });
+        await speakReply({ id: res.kikiMessageId, text: res.text }, !res.action);
         if (!live()) return;
 
         if (res.action === 'show_helpline') {

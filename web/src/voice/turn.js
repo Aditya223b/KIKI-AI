@@ -138,7 +138,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     const now = performance.now();
     const text = currentText();
     const hasText = Boolean(text);
-    const need = silenceNeeded(text, silenceEndMs);
+    const need = useStt ? silenceNeeded(text, silenceEndMs) : silenceEndMs;
     const vadOver = Boolean(vad) && vad.silentForMs >= need;
     // Recognition has words and nothing new for a while (and the mic isn't hearing speech —
     // unless it's been long enough that the "speech" is probably background noise).

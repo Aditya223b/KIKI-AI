@@ -397,7 +397,8 @@ export async function exerciseTurn(user, call, input) {
       ' ' +
       (state.suggestion || state.mission.prompt);
   } else if (state.stage === 'onboarding') {
-    profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached());
+    const history=messages.listCall(call.id,8).map(({role,text})=>({role,text}));
+    profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached(),history);
     state.text = profileUpdate.text;
     if(!profileUpdate.next) {
       const updated={...user,goal_category:profileUpdate.profile.goal==='skipped' ? 'personal' : keywordGoal(profileUpdate.profile.goal),deadline_date:profileUpdate.dated?.deadline_date ?? user.deadline_date};
@@ -411,7 +412,7 @@ export async function exerciseTurn(user, call, input) {
     const history = messages.listCall(call.id, 10).map(({ role, text }) => ({ role, text }));
     let coached;
     try {
-      coached = await coachReply({ target:journeyTarget(user,call.id), focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
+      coached = await coachReply({ interrupted:input.interrupted===true,target:journeyTarget(user,call.id), focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
         deadline: user.deadline_date, comfort: user.comfort_language, dial: user.dial,
         remembered: memoryContext(user.id).slice(0, 4).map(item => item.text) });
     } catch { console.warn('Adaptive call reply unavailable'); }
