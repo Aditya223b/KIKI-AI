@@ -1,3 +1,4 @@
+import MemoryGraph from './MemoryGraph.jsx';
 import React, { useCallback, useEffect, useState } from 'react';
 
 // "13 Dec" from a YYYY-MM-DD day in India time.
@@ -136,7 +137,9 @@ export default function MemoryMap({ initial = null, loading = null, fallback = n
           </a>
         )}
       </div>
-      <p>What Kiki remembers from your calls. Delete anything you don’t want Kiki to keep.</p>
+      <p>Select a point to explore a memory and its connections.</p>
+      <MemoryGraph map={map}/>
+      <details className="memory-records"><summary>View and manage memories</summary>
 
       <section className="memory-card memory-goal">
         <h3>Goal and moment</h3>
@@ -201,6 +204,7 @@ export default function MemoryMap({ initial = null, loading = null, fallback = n
           </Card>
         </>
       )}
+      </details>
     </section>
   );
 }

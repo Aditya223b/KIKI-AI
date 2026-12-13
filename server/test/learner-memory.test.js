@@ -220,3 +220,23 @@ test('memoryContext returns at most 10 items and opens the next call with them',
   assert.match(opener, /Last time you told me about Meena/);
   assert.match(opener, /Today, try to use “practice phrase 0 1”/);
 });
+
+test('later practice retrieves relevant learner-owned records, updates on deletion and promotion',async()=>{
+  const {practiceContext}=await import('../services/practiceContext.js');
+  const u=learner('graph-review'),other=learner('graph-isolation');
+  for(const topic of ['Pottery','Cricket']){
+    await mem.processCall(endedCall(u.id,{lines:['I love '+topic]}),{extract:fixed({topics:[topic]})});
+  }
+  await mem.processCall(endedCall(other.id),{extract:fixed({topics:['Basketball']})});
+  for(const at of [DAY1,DAY1,DAY2]){
+    await mem.processCall(endedCall(u.id,{at,lines:['I took the lead on'],phrases:['I took the lead on']}),{extract:fixed({})});
+  }
+  assert.equal(practiceContext(u.id,'Back to pottery').personal.text,'Pottery');
+  assert.equal(practiceContext(u.id).phrase,null);
+  const map=mem.memoryView(u.id);
+  assert.equal(map.owned[0].practiceDays.length,2);
+  assert.ok(map.owned[0].sourceCall);
+  const pottery=map.topics.find(t=>t.fact==='Pottery');
+  mem.forgetItem(u.id,'fact',pottery.id);
+  assert.equal(practiceContext(u.id,'Pottery and basketball').personal.text,'Cricket');
+});

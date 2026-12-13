@@ -1,3 +1,4 @@
+import { practiceContext, usePracticeContext } from './practiceContext.js';
 // Kiki's replies on a call: the LLM when a key is set, otherwise the demo script.
 import { recall } from './context.js';
 import { config } from '../config.js';
@@ -129,6 +130,7 @@ export async function chatReply({ user }) {
   const phraseOnly = /\b(?:only|just)\s+(?:one|a|the|my)?\s*(?:opening |first |short |single )?(?:line|phrase|sentence)\b/i.test(latest);
   const system = buildKikiPrompt({user, dial:user.dial, memoryFacts:memory.list(user.id), knownWords:words.known(user.id), subjects:memory.subjects(user.id)})
     + recall(user.id,latest)
+    + '\n' + usePracticeContext + '\n' + JSON.stringify(practiceContext(user.id,latest))
     + '\nThis is a WhatsApp voice note. Follow their requested pace and language. For role-play, speak your part and wait. A closing needs no new exercise.'
     + (phraseOnly ? '\nFor THIS turn put only the requested example sentence in reply, in the target language. No greeting, translation, praise, acknowledgment, repeat-after-me or follow-up. Leave follow_up_question empty.' : '');
   const history = recent.map((m) => ({ role: m.role === 'user' ? 'user' : 'kiki', text: m.text }));

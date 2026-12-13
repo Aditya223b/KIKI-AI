@@ -1,3 +1,4 @@
+import { practiceContext } from './practiceContext.js';
 // The call owns its clock, current exercise and the receipts for processed turns.
 import { db, calls, messages, words } from '../db.js';
 import {finishCall} from './finishCall.js';
@@ -422,7 +423,7 @@ export async function exerciseTurn(user, call, input) {
     try {
       coached = await coachReply({ interrupted:input.interrupted===true,target:journeyTarget(user,call.id), focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
         deadline: user.deadline_date, comfort: user.comfort_language, dial: user.dial,
-        remembered: memoryContext(user.id).slice(0, 4).map(item => item.text) });
+        practiceContext: practiceContext(user.id,spoken) });
     } catch { console.warn('Adaptive call reply unavailable'); }
     state.stage = 'conversation';
     state.suggestion = null;

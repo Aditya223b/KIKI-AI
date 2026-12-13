@@ -351,16 +351,16 @@ export function memoryView(userId) {
   const today = indiaDay();
   const daysLeft = u.deadline_date ? Math.round((Date.parse(u.deadline_date) - Date.parse(today)) / 86400000) : null;
   const facts = db
-    .prepare('SELECT f.id, f.fact, f.category, f.about, f.created_at, c.started_at FROM memory_facts f LEFT JOIN calls c ON c.id = f.call_id AND c.user_id = f.user_id WHERE f.user_id = ? ORDER BY f.id DESC')
+    .prepare('SELECT f.id, f.fact, f.category, f.about, f.created_at, c.id AS sourceCall, c.started_at FROM memory_facts f LEFT JOIN calls c ON c.id = f.call_id AND c.user_id = f.user_id WHERE f.user_id = ? ORDER BY f.id DESC')
     .all(userId);
   const phrases = db
     .prepare('SELECT p.*, c.started_at FROM learner_phrases p LEFT JOIN calls c ON c.id = p.first_call_id WHERE p.user_id = ? ORDER BY coalesce(p.last_used_at, p.created_at) DESC, p.id DESC')
     .all(userId)
-    .map((p) => ({ id: p.id, phrase: p.phrase, status: p.status, uses: p.uses, days: parse(p.days, []).length, fromCall: dayOf(p.started_at || p.created_at) }));
+    .map((p) => ({ id: p.id, phrase: p.phrase, status: p.status, uses: p.uses, days: parse(p.days, []).length, practiceDays:parse(p.days, []), sourceCall:p.first_call_id, fromCall: dayOf(p.started_at || p.created_at) }));
   const patterns = db
     .prepare("SELECT * FROM learner_patterns WHERE user_id = ? AND status = 'open' ORDER BY count DESC, last_seen_at DESC")
     .all(userId)
-    .map((p) => ({ id: p.id, kind: p.kind, said: p.said, better: p.better, count: p.count, fromCall: dayOf(p.last_seen_at) }));
+    .map((p) => ({ id: p.id, kind: p.kind, said: p.said, better: p.better, count: p.count, sourceCall:p.last_call_id, fromCall: dayOf(p.last_seen_at) }));
   const updatedAt = db.prepare('SELECT max(memory_processed_at) at FROM calls WHERE user_id = ?').get(userId).at || null;
   return {
     goal: {
@@ -373,11 +373,11 @@ export function memoryView(userId) {
     },
     world: facts
       .filter((f) => f.category !== 'topic')
-      .map((f) => ({ id: f.id, fact: f.fact, category: f.category || 'about_me', about: f.about, fromCall: dayOf(f.started_at || f.created_at) })),
+      .map((f) => ({ id: f.id, fact: f.fact, category: f.category || 'about_me', about: f.about, sourceCall:f.sourceCall, fromCall: dayOf(f.started_at || f.created_at) })),
     learning: phrases.filter((p) => p.status === 'learning').map(({ status, ...p }) => p),
     owned: phrases.filter((p) => p.status === 'owned').map(({ status, ...p }) => p),
     patterns,
-    topics: facts.filter((f) => f.category === 'topic').map((f) => ({ id: f.id, fact: f.fact, fromCall: dayOf(f.started_at || f.created_at) })),
+    topics: facts.filter((f) => f.category === 'topic').map((f) => ({ id: f.id, fact: f.fact, sourceCall:f.sourceCall, fromCall: dayOf(f.started_at || f.created_at) })),
     updatedAt,
   };
 }

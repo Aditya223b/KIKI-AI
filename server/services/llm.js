@@ -124,7 +124,7 @@ const providers = {
     };
   },
 
-  async anthropic({ system, messages, temperature, maxTokens, deadline, onReply }) {
+  async anthropic({ system, messages, temperature, maxTokens, deadline, onReply, purpose }) {
     const data = await post(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': config.llm.apiKey, 'anthropic-version': '2023-06-01' },
@@ -132,7 +132,7 @@ const providers = {
         model: config.llm.model,
         max_tokens: maxTokens,
         ...(onReply && {stream:true}),
-        ...(onReply && /^claude-haiku-5-5/.test(config.llm.model) && {thinking:{type:'disabled'},output_config:{effort:'low'}}),
+        ...((onReply || ['learner context','learner memory'].includes(purpose)) && /^claude-haiku-5-5/.test(config.llm.model) && {thinking:{type:'disabled'},output_config:{effort:'low'}}),
         ...(/^claude-haiku-5-5/.test(config.llm.model) ? {} : { temperature }),
         system,
         messages: alternate(messages).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
@@ -189,7 +189,7 @@ export async function generateJSON({ system, messages, schema, purpose, onReply,
     const t0 = Date.now();
     let out;
     try {
-      out = await call({ system, messages, schema, temperature, maxTokens, deadline, onReply });
+      out = await call({ system, messages, schema, temperature, maxTokens, deadline, onReply, purpose });
     } catch (e) {
       const today = countRequest({ ok: false, rateLimited: e.rateLimited });
       console.warn(`[llm] ${config.llm.provider} ${purpose} failed (${e.status || ''} ${e.message.slice(0, 160)}) · ${today} requests today`);
