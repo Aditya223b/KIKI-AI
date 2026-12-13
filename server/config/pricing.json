@@ -1,8 +1,13 @@
 {
-  "goal": {"rupees":199,"minutesPerDay":10},
-  "week": {"label":"1 week","days":7,"rupees":149,"minutes":70},
-  "month": {"label":"1 month","days":30,"rupees":249,"minutes":300},
-  "two_months": {"label":"2 months","days":60,"rupees":449,"minutes":600},
-  "three_months": {"label":"3 months","days":90,"rupees":599,"minutes":900},
-  "topup": {"label":"Minute top-up","rupees":49,"minutes":30}
+  "trial": { "calls": 2, "minutesPerCall": 5 },
+  "deadline": { "id": "deadline", "label": "Practice until your deadline", "perDayInr": 15, "minutesPerDay": 10, "minDays": 7, "maxDays": 60 },
+  "intensive": { "id": "intensive", "label": "Intensive until your deadline", "perDayInr": 22, "minutesPerDay": 15, "minDays": 7, "maxDays": 60 },
+  "noDeadline": { "id": "month30", "label": "30 days of practice", "priceInr": 349, "minutesPerDay": 10, "days": 30 },
+  "topup": { "id": "topup20", "label": "Extra 20 minutes", "priceInr": 49, "minutes": 20 },
+  "goal": { "rupees": 199, "minutesPerDay": 10, "legacy": true },
+  "week": { "label": "1 week", "days": 7, "rupees": 149, "minutes": 70, "legacy": true },
+  "month": { "label": "1 month", "days": 30, "rupees": 249, "minutes": 300, "legacy": true },
+  "two_months": { "label": "2 months", "days": 60, "rupees": 449, "minutes": 600, "legacy": true },
+  "three_months": { "label": "3 months", "days": 90, "rupees": 599, "minutes": 900, "legacy": true },
+  "topup30": { "id": "topup", "label": "Minute top-up", "rupees": 49, "minutes": 30, "legacy": true }
 }

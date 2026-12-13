@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import Landing from './Landing.jsx';
 import Checkout from './Checkout.jsx';
 import PersonalPlan from './PersonalPlan.jsx';
+import Dashboard from './Dashboard.jsx';
+import Policies from './Policies.jsx';
 import BrowserCall from './BrowserCall.jsx';
 import Partner from './Partner.jsx';
 import AdminApp from './admin/AdminApp.jsx';
@@ -14,6 +16,8 @@ function page(path) {
   if (plan) return plan[2] ? <Checkout token={plan[1]}/> : <PersonalPlan token={plan[1]}/>;
   const partner = path.match(/^\/partner\/([^/]+)\/?$/);
   if (partner) return <Partner code={decodeURIComponent(partner[1])}/>;
+  if (/^\/me\/?$/.test(path)) return <Dashboard/>;
+  if (/^\/policies\/?$/.test(path)) return <Policies/>;
   if (path === '/call') return <BrowserCall/>;
   if (path.startsWith('/admin')) return <AdminApp/>;
   return <Landing/>;

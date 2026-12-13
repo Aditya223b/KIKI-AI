@@ -72,17 +72,24 @@ function Card({ title, empty, children, hasItems }) {
   );
 }
 
-export default function MemoryMap() {
-  const [map, setMap] = useState(null);
+// Optional props for the dashboard: `initial` (data it already has), `loading` and
+// `fallback` (shown while nothing has loaded / if loading failed). Without them the
+// component renders nothing until the map arrives, as on the plan page.
+export default function MemoryMap({ initial = null, loading = null, fallback = null }) {
+  const [map, setMap] = useState(initial);
   const [hidden, setHidden] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch('/mentor-api/memory', { cache: 'no-store' });
       if (res.status === 401 || res.status === 403) return setHidden(true);
-      if (res.ok) setMap(await res.json());
+      if (res.ok) {
+        setMap(await res.json());
+        setFailed(false);
+      } else setFailed(true);
     } catch {
-      /* keep what is shown; the next refresh tries again */
+      setFailed(true); /* keep what is shown; the next refresh tries again */
     }
   }, []);
 
@@ -112,7 +119,8 @@ export default function MemoryMap() {
     return res.ok;
   };
 
-  if (hidden || !map) return null;
+  if (hidden) return null;
+  if (!map) return failed ? fallback : loading;
   const { goal } = map;
   const learned = map.world.length + map.learning.length + map.owned.length + map.patterns.length + map.topics.length;
   const daysLeft =
