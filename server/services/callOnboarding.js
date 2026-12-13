@@ -58,6 +58,9 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
   const field=nextField(profile), p={...profile};
   const value=spoken.trim(), lang=user.comfort_language;
   let ack='', practice='', answer={};
+  if(lang==='English' && /(?:what.*mean|what.*is|what.*a)\b.*\b(?:milestone|deadline)\b|(?:milestone|deadline).*mean/i.test(value)){
+    return {profile:p,next:field,text:'A milestone is something you’re working towards, like giving a presentation. A deadline is the date you need to be ready.'};
+  }
   // Recognise only unambiguous, single-purpose answers locally. Nuance, additional
   // details and follow-up questions still go to the conversational model.
   const simple=value.length<=85 && !/[?;,]|\b(and|but|because|also|what|why|which|how|actually)\b/i.test(value);
@@ -69,7 +72,7 @@ export async function onboardingAnswer(user, profile, spoken, useModel, history=
   const simpleAnswer=simple && (field==='timing'||field==='cadence'||(!targetDate(value,Date.now()) && !daysPerWeek(value))) && (field==='cadence' ? daysPerWeek(value)>0 : patterns[field]?.test(value));
   if (useModel && !simpleAnswer && !skip.test(value) && safe(value)) {
     try {
-      const {json}=await generateJSON({purpose:'call-onboarding',maxTokens:550,temperature:0.25,
+      const {json}=await generateJSON({purpose:'call-onboarding',maxTokens:1600,temperature:0.25,
         system:`You are Kiki having a friendly first phone conversation. Respond in the learner's chosen language, English only if English. Return JSON {situation,goal,timing,cadence,difficulty,minutes,ack,practice,nextField,question}. Each of the six profile fields must be null or an exact short quote from this learner turn: goal is what they want to do, situation is their work/studies or a concrete setting, difficulty is a self-described obstacle or strength, timing is a target date/no deadline, cadence is days per week available, minutes is time available for daily practice. If they interrupt to ask about something from earlier, answer that question directly using the recent conversation. One answer can fill several fields. Never infer insecurity or a proficiency rating. A question is not a profile fact. ack is one short spoken acknowledgment of a specific detail, or a direct answer to their question, with no follow-up question. practice is one natural opening line for a role-play of the learner's real situation. Provide nextField and one conversational question for the first missing field in order situation, goal, timing, cadence. Make this question flow from their actual answer, and avoid suggesting they lack confidence unless they said so. Keep ack under eight words and omit practice until onboarding is complete. Use a brief, natural follow-up. Don't request repetition or announce an exercise.`,
         messages:[{role:'user',text:JSON.stringify({known:p,recentConversation:history,question:onboardingPrompt(p,lang),language:lang,learner:value})}]});
       answer=json||{};

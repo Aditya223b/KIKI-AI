@@ -2,7 +2,7 @@ import { keywordGoal, deadline } from '../services/goalInputs.js';
 export { keywordGoal, deadline };
 import express from 'express';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
-import { db, users, messages } from '../db.js';
+import { db, users, messages, calls } from '../db.js';
 import { demoMode } from '../services/brain.js';
 import { generateJSON } from '../services/llm.js';
 import { estimateTargetShare, dialFromShare, parseCallTime } from '../services/firstRun.js';
@@ -27,7 +27,7 @@ import { deleteLearner, exportLearner, policies, phoneDigest } from '../services
 import { link, linkLifetime } from '../services/callLink.js';
 import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
-import { touchCall } from '../services/mentorCall.js';
+import { exerciseTurn, touchCall } from '../services/mentorCall.js';
 import { logSafety } from '../services/safety.js';
 import { minutesLeft } from '../services/minutesBank.js';
 import { rules } from '../services/policy.js';
@@ -267,7 +267,17 @@ router.post(['/call/:id/transcribe','/stt'],express.raw({type:['audio/*','video/
     const r=await fetch('https://api.sarvam.ai/speech-to-text',{method:'POST',body:form,
       headers:{'api-subscription-key':key},signal:AbortSignal.timeout(15000)});
     if(!r.ok) throw Error('HTTP '+r.status);
-    res.json({text:(await r.json()).transcript?.trim() || ''});
+    const text=(await r.json()).transcript?.trim() || '';
+    let reply;
+    if(req.query.reply==='1' && req.mentor.mentor_step===6 && /^[a-z0-9-]{1,80}$/i.test(req.get('x-kiki-turn')||'')){
+      const numeric=k=>{const raw=req.get(k);return raw && /^\d{1,7}$/.test(raw) ? Number(raw):undefined;};
+      try {
+        reply=await exerciseTurn(req.mentor,calls.get(callId),{text,noise:!text,requestId:req.get('x-kiki-turn'),
+          exerciseVersion:numeric('x-kiki-version'),responseMs:numeric('x-kiki-response-ms'),speechMs:numeric('x-kiki-speech-ms'),
+          interrupted:req.get('x-kiki-interrupted')==='1'});
+      } catch {console.warn('Voice reply delayed; returning transcript for turn retry');}
+    }
+    res.json({text,reply});
   } catch {
     res.status(503).json({error:'Voice transcription is temporarily unavailable.'});
   } finally {transcribing.delete(callId);}

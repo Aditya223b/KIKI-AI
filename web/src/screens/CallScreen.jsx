@@ -253,23 +253,22 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         setLang(langRef.current);
       };
       setExerciseLang(start.stage);
-      let pendingSpeech=null, nudgeTimer=null, nudging=false, lastNudge=-Infinity;
+      let pendingSpeech=null, nudgeTimer=null, nudging=false, nudgeIndex=0;
       let speechEnded=null;
-      const nudge=lines.fillers[0];
-      player.warmVoice(nudge);
+      for(const sample of lines.fillers) player.warmVoice(sample);
       function cancelNudge(){
         clearTimeout(nudgeTimer);
         if(nudging){ nudging=false;player.stop(); }
       }
       function beginWait(){
         cancelNudge();
-        if(performance.now()-lastNudge<20000) return;
+        const nudge=lines.fillers[nudgeIndex % lines.fillers.length];
         nudgeTimer=setTimeout(()=>{
           if(!live() || mutedRef.current || timeUpRef.current) return;
           nudging=true;
           void player.speak({id:'filler',text:nudge,optional:true,onAudible:()=>{
-            lastNudge=performance.now();
-            console.info('[kiki-call] acknowledgment ms',Math.round(lastNudge-speechEnded));
+            nudgeIndex++;
+            console.info('[kiki-call] acknowledgment ms',Math.round(performance.now()-speechEnded));
           }});
         },FILLER_AFTER_MS);
       }
@@ -355,7 +354,10 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           try {
             if (!turn.audioBlob?.size) throw Error('empty recording');
             setPhase('thinking');
-            turn.text=await transcribeTurn(turn.audioBlob,start.callId);
+            turn.requestId=crypto.randomUUID();
+            const result=await transcribeTurn(turn.audioBlob,start.callId,{id:turn.requestId,version,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs});
+            turn.text=result.text;
+            turn.reply=result.reply;
             turn.noise=!turn.text;
           } catch {
             cancelNudge();
@@ -396,13 +398,13 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         let res;
         try {
           const payload = {
-            ...(mentor && {requestId:crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs}),
+            ...(mentor && {requestId:turn.requestId||crypto.randomUUID(),exerciseVersion:version,typed:turn.typed,interrupted:turn.interrupted,responseMs:turn.responseMs,speechMs:turn.speechMs}),
             text: turn.text,
             sttConfidence: turn.confidence,
             noise: turn.noise || undefined,
             prompted: pendingPrompts.length ? pendingPrompts.join(' ') : undefined,
           };
-          try { res = await api.callTurn(user.id,start.callId,payload); }
+          try { res = turn.reply || await api.callTurn(user.id,start.callId,payload); }
           catch (error) {
             if (!mentor || error.status) throw error;
             res = await api.callTurn(user.id,start.callId,payload);

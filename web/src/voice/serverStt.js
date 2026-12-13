@@ -13,11 +13,17 @@ export async function serverSttReady() {
   }
 }
 
-export async function transcribeTurn(blob, callId) {
-  const res = await fetch('/mentor-api/stt?callId=' + encodeURIComponent(callId), {
+export async function transcribeTurn(blob, callId, turn) {
+  const res = await fetch('/mentor-api/stt?callId=' + encodeURIComponent(callId)+(turn?'&reply=1':''), {
     method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': (blob.type || 'audio/webm').split(';')[0] }, body: blob,
+    headers: { 'Content-Type': (blob.type || 'audio/webm').split(';')[0], ...(turn && {
+      'x-kiki-turn':turn.id,'x-kiki-version':String(turn.version),
+      'x-kiki-interrupted':turn.interrupted?'1':'0',
+      ...(Number.isFinite(turn.responseMs) && {'x-kiki-response-ms':String(turn.responseMs)}),
+      ...(Number.isFinite(turn.speechMs) && {'x-kiki-speech-ms':String(turn.speechMs)})
+    }) }, body: blob,
   });
   if (!res.ok) throw Object.assign(new Error('Speech-to-text HTTP ' + res.status), { status: res.status });
-  return (await res.json()).text || '';
+  const body=await res.json();
+  return turn ? body : body.text || '';
 }
