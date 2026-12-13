@@ -36,7 +36,8 @@ const EASY_QUESTION = {
 export function listenLangs(user) {
   // Learning Hindi: always Hindi recognition (it also catches English words, so mixed speech works).
   const first = user.targetCode === 'hi-IN' ? 'hi-IN' : (user.dial ?? 20) <= 40 ? user.motherCode : user.targetCode;
-  return [...new Set([first, user.motherCode, user.targetCode].filter(Boolean))];
+  const preferred=user.mentor_step===6 && user.comfort_language==='English' ? 'en-IN' : first;
+  return [...new Set([preferred, user.motherCode, user.targetCode].filter(Boolean))];
 }
 
 const LANG_NAMES = { 'hi-IN': 'Hindi', 'en-IN': 'English', 'ta-IN': 'Tamil', 'kn-IN': 'Kannada' };
@@ -191,7 +192,9 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
     runToken.current = token;
     const live = () => runToken.current === token;
     const run = async () => {
-      let serverVoice=sarvam && typeof MediaRecorder!=='undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+      const canUpload=sarvam && typeof MediaRecorder!=='undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+      let serverVoice=canUpload && !browserSttSupported;
+      let recognitionFailed=false;
       let voiceAvailable = serverVoice || browserSttSupported;
       if (!voiceAvailable && !mentor) {
         setError('Live calls need Google Chrome for now (the browser’s speech recognition).');
@@ -263,8 +266,16 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
       async function speakReply(msg,interruptible){
         setPhase('kiki');
         let listening=null;
+        // Android recognition needs exclusive microphone access during learner turns.
+        if(isAndroid && !serverVoice && canUpload && voiceAvailable && interruptible && !micRef.current){
+          try {
+            const monitor=await openMic();
+            if(!live()){monitor.close();return;}
+            micRef.current=monitor;
+          } catch { /* The manual My turn button stays available. */ }
+        }
         function armInterrupt(){
-          if(listening || !live() || !interruptible || !serverVoice || !micRef.current || mutedRef.current) return;
+          if(listening || !live() || !interruptible || !canUpload || !micRef.current || mutedRef.current) return;
           listening=listenDuringReply(micRef.current,()=>{
             if(!live() || mutedRef.current || timeUpRef.current) return;
             player.stop();setPhase('listening');
@@ -309,6 +320,10 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
         if (!live()) return;
         setPhase('listening');
         setInterim('');
+        if(isAndroid && !serverVoice && !pendingSpeech && micRef.current){
+          micRef.current.close();
+          micRef.current=null;
+        }
         let resolveInput;
         const input = new Promise(resolve => { resolveInput = resolve; });
         typedTurn.current = text => resolveInput({text,typed:true});
@@ -336,7 +351,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           speechEnded=performance.now()-(serverVoice && !turn.typed ? SPEECH_PAUSE_MS : 0);
 
         }
-        if (serverVoice && !turn.aborted && !turn.typed && turn.heardSpeech) {
+        if ((serverVoice || turn.interrupted) && !turn.aborted && !turn.typed && turn.heardSpeech) {
           try {
             if (!turn.audioBlob?.size) throw Error('empty recording');
             setPhase('thinking');
@@ -348,7 +363,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           } catch {
 
             serverVoice=false;
-            voiceAvailable=browserSttSupported;
+            voiceAvailable=browserSttSupported && !recognitionFailed;
             if(isAndroid){micRef.current?.close();micRef.current=null;}
             if(live()) addCaption({id:Date.now(),role:'system',text:voiceAvailable?'Please say that again. Switching to browser recognition.':'Voice recognition is unavailable. You can type your reply.'});
             continue;
@@ -356,9 +371,20 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           if(!live()) return;
         }
         if (mentor && turn.error && turn.error !== 'no-speech') {
-          voiceAvailable = false;
-          addCaption({id:Date.now(),role:'system',text:'Voice recognition is unavailable. Type your reply below to continue.'});
-          continue;
+          recognitionFailed=true;
+          if(canUpload && turn.error!=='not-allowed'){
+            try {
+              const recordingMic=micRef.current || await openMic();
+              if(!live()){recordingMic.close();return;}
+              micRef.current=recordingMic;
+              serverVoice=true;
+            } catch { /* Typing stays available if the microphone cannot open. */ }
+          }
+          voiceAvailable=serverVoice;
+          addCaption({id:Date.now(),role:'system',text:voiceAvailable
+            ? 'Live transcription is unavailable. Switching to voice recording.'
+            : 'Voice recognition is unavailable. Type your reply below to continue.'});
+          if(!turn.text) continue;
         }
         if (turn.error === 'not-allowed' || turn.error === 'service-not-allowed') {
           setError('Microphone blocked. Allow mic access for this site, then call again.');

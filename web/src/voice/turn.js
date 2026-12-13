@@ -62,7 +62,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     rec.interimResults = true;
     rec.maxAlternatives = 1;
     let sessionFinal = '';
-    const before = finalText;
+    const before = currentText();
     rec.onresult = (e) => {
       sessionFinal = '';
       interimText = '';
@@ -72,7 +72,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
         if (r.isFinal) {
           sessionFinal += r[0].transcript + ' ';
           if (r[0].confidence > 0) conf.push(r[0].confidence);
-        } else interimText += r[0].transcript;
+        } else interimText += r[0].transcript + ' ';
       }
       finalText = (before + ' ' + sessionFinal).trim();
       confidences = conf;
@@ -81,7 +81,10 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
       if (!vad) onLevel?.(0.6);
     };
     rec.onerror = (e) => {
-      if (e.error !== 'no-speech' && e.error !== 'aborted') sttError = e.error;
+      if (e.error !== 'no-speech' && e.error !== 'aborted') {
+        sttError = e.error;
+        if (!finished) void finish();
+      }
     };
     recEnded = new Promise((r) => {
       rec.onend = () => {
@@ -91,7 +94,8 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
           try {
             startRecognition();
           } catch {
-            /* ignore */
+            sttError='start-failed';
+            void finish();
           }
         } else if (!finished && sttError) {
           finish();
@@ -149,8 +153,8 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     // Quick end: recognition has marked the whole sentence final, it isn't short or unfinished
     // ("and…", "because…"), and the mic has been quiet for a moment. Saves ~1 s per turn.
     const quick =
-      useStt && hasText && !interimText.trim() && vad && !vad.speaking && need === silenceEndMs &&
-      vad.silentForMs >= QUICK_END_MS && sinceWords >= QUICK_END_MS - 200;
+      useStt && hasText && !interimText.trim() && !vad?.speaking && need === silenceEndMs &&
+      (!vad || vad.silentForMs >= QUICK_END_MS) && sinceWords >= QUICK_END_MS - 200;
     const over = useStt ? (vadOver && hasText) || sttQuiet || quick : vadOver;
     if (noiseOnly) {
       noise = true;
@@ -162,6 +166,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     startRecognition();
   } catch {
     sttError = 'start-failed';
+    void finish();
   }
 
   return {
