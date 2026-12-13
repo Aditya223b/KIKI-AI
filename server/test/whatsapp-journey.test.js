@@ -9,6 +9,8 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kiki-journey-'));
 Object.assign(process.env,{DATA_DIR:dir,KIKI_WORKER_TOKEN:'worker-test',KIKI_PUBLIC_ORIGIN:'https://practice.example',
   ANTHROPIC_API_KEY:'',ELEVENLABS_API_KEY:'',GEMINI_API_KEY:'',OPENAI_API_KEY:'',SARVAM_API_KEY:''});
 const {landingServer}=await import('../public.js');
+await import('../services/whatsappMentor.js');
+await import('../services/whatsappNotify.js');
 const {workerJobs}=await import('../routes/enrollment.js');
 const {db,users}=await import('../db.js');
 const {queueDue,journeyReply}=await import('../services/whatsappJourney.js');
@@ -26,6 +28,8 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     const {job}=await worker('claim');
     await worker('delivered',{...job,learner:id});
     assert.equal((await post('/signup/verify',{challenge:signup.challenge,code:job.payload})).status,200);
+    // A returning learner may also be registered in the older follow-up outbox.
+    db.prepare('INSERT INTO wa_learners VALUES(?,?)').run(id,Date.now());
     const welcome=(await worker('claim')).job;
     assert.match(welcome.payload,/18/);
     await worker('delivered',{...welcome,learner:id});
@@ -95,6 +99,7 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,409);
     const recap=(await worker('claim')).job;
     assert.equal(recap.type,'recap');
+    assert.equal((await worker('outbox/claim')).job,null);
     assert.match(recap.payload,/practice minutes left/);
     const plan=recap.payload.match(/\/u\/([0-9a-f]+)/)[1];
     const data=await (await fetch(url+'/mentor-api/plans/'+plan,{headers:{cookie}})).json();

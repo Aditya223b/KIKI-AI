@@ -13,6 +13,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS login_time ON login_attempts(created);
   CREATE TABLE IF NOT EXISTS enrollments (phone TEXT PRIMARY KEY, learner TEXT NOT NULL, consent_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS login_sessions (digest TEXT PRIMARY KEY, learner TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS wa_outbox (
+    id INTEGER PRIMARY KEY, learner TEXT NOT NULL, payload TEXT NOT NULL,
+    available INTEGER NOT NULL, expires INTEGER NOT NULL, lease TEXT
+  );
   CREATE TABLE IF NOT EXISTS outbound_notes (
     id INTEGER PRIMARY KEY, phone TEXT NOT NULL, payload TEXT NOT NULL, type TEXT NOT NULL,
     challenge TEXT, available INTEGER NOT NULL, expires INTEGER NOT NULL, lease TEXT
@@ -144,4 +148,24 @@ workerJobs.post('/delivered', (req,res) => {
     db.prepare('DELETE FROM outbound_notes WHERE id=?').run(id);
   })();
   res.json({ok:true});
+});
+
+// The WhatsApp follow-up outbox (services/whatsappNotify.js): one message per claim,
+// in order per learner, leased for 90 s so a crashed worker's message is retried.
+workerJobs.post('/outbox/claim', (_req,res) => {
+  const now = Date.now();
+  const job = db.transaction(() => {
+    db.prepare('DELETE FROM wa_outbox WHERE expires<=?').run(now);
+    const row = db.prepare('SELECT * FROM wa_outbox o WHERE available<=? AND NOT EXISTS (SELECT 1 FROM wa_outbox prior WHERE prior.learner=o.learner AND prior.id<o.id) ORDER BY id LIMIT 1').get(now);
+    if (!row) return null;
+    row.lease = token();
+    db.prepare('UPDATE wa_outbox SET available=?, lease=? WHERE id=?').run(now+90000,row.lease,row.id);
+    return {id:row.id, lease:row.lease, learner:row.learner, reply:JSON.parse(row.payload)};
+  })();
+  res.json({job});
+});
+workerJobs.post('/outbox/delivered', (req,res) => {
+  const {id,lease} = req.body || {};
+  const gone = db.prepare('DELETE FROM wa_outbox WHERE id=? AND lease=?').run(id,lease).changes;
+  res.sendStatus(gone ? 204 : 409);
 });

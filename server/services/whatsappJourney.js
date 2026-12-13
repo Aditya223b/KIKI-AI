@@ -179,6 +179,7 @@ export function queueDue(now) {
 }
 
 export function queuePracticeRecap(user, call, recap, seconds) {
+  if(user.mentor_step!==6) return;
   const j=db.prepare("SELECT e.phone FROM enrollments e JOIN wa_journey j ON j.learner=e.learner WHERE e.learner=? AND j.stage='ready'").get(user.id);
   if(!j || messages.listCall(call.id,1000).some(m=>m.meta?.special==='crisis')) return;
   db.prepare('INSERT OR IGNORE INTO plans(user_id,page_token,created_at) VALUES(?,?,?)').run(user.id,randomBytes(24).toString('hex'),call.started_at);

@@ -17,7 +17,9 @@ import status from './status.js';
 
 import { allowance } from '../services/minutesBank.js';
 import { sourceFor } from '../services/source.js';
+import { readCallToken } from '../services/callLink.js';
 import { latestProgress, readPlan } from '../services/mentorPlan.js';
+import { config } from '../config.js';
 
 const columns={comfort_language:'TEXT',goal_category:'TEXT',goal_text:'TEXT',deadline_date:'TEXT',plan_length_days:'INTEGER',
   preferred_minutes:'INTEGER',start_dial:'INTEGER',day_answer:'TEXT',source_channel:'TEXT',source_code:'TEXT',mentor_step:'INTEGER',adult_at:'TEXT'};
@@ -62,6 +64,18 @@ router.get('/partners/:code',(req,res)=>{
     FROM users WHERE source_code=?`).get(partner.code,partner.code);
   res.json({...partner,...counts});
 });
+// A signed WhatsApp link opens this browser as that learner: the token becomes a session cookie.
+router.post('/link',(req,res)=>{
+  const id=readCallToken(req.body?.token);
+  const learner=id && users.get(id);
+  if(!learner || !learner.mentor_step) return res.status(401).json({error:'link_expired'});
+  const key=randomBytes(32).toString('hex'), age=30*86400000;
+  db.transaction(()=>{
+    db.prepare('DELETE FROM mentor_sessions WHERE expires<=?').run(Date.now());
+    db.prepare('INSERT INTO mentor_sessions VALUES(?,?,?)').run(digest(key),id,Date.now()+age);
+  })();
+  res.cookie('kiki_mentor',key,{httpOnly:true,secure:req.secure,sameSite:'lax',maxAge:age,path:'/'}).clearCookie('kiki_session',{path:'/'}).json(snapshot(learner));
+});
 router.post('/begin',(req,res)=>{
   const existing=current(req);
   if(existing) return res.json(snapshot(existing));
@@ -89,27 +103,26 @@ async function goalCategory(text,choice) {
   } catch {}
   return keywordGoal(text);
 }
-router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
-router.use('/plans/:token/checkout',checkout);
-router.post('/answer',async(req,res,next)=>{
- try {
-  const u=req.mentor,b=req.body,step=u.mentor_step,text=String(b.text||'').trim().slice(0,1500);
-  if(b.step!==step || step>5) return res.status(409).json(snapshot(u));
-  if(checkGuardrails(text).type==='crisis') return res.status(422).json({error:LINES.crisis});
+// One onboarding answer for learner u: shared by the web page and WhatsApp.
+// Returns [status, body]; a null body means a bare status.
+export async function answerStep(u,b){
+  const step=u.mentor_step,text=String(b.text||'').trim().slice(0,1500);
+  if(b.step!==step || step>5) return [409,snapshot(u)];
+  if(checkGuardrails(text).type==='crisis') return [422,{error:LINES.crisis,crisis:true}];
   let fields={};
   if(step===1){
     const language=Object.keys(langs).find(k=>langs[k].test(text));
-    if(!language) return res.status(422).json({field:'language'});
+    if(!language) return [422,{field:'language'}];
     fields={comfort_language:language,mother_tongue:language,target_lang:'English'};
   } else if(step===2){
-    if(!text) return res.sendStatus(422);
+    if(!text) return [422,null];
     fields={goal_text:text,goal:text,goal_category:await goalCategory(text,b.choice)};
   } else if(step===3){
     // A spoken "no deadline" falls back to the shortest practice period the buttons offer.
     const noDeadline=/no deadline|no date|koi (?:deadline|date|tareekh|tarikh) nahi|कोई तारीख़? नहीं|समय सीमा नहीं|தேதி இல்லை|கடைசி தேதி இல்லை|గడువు లేదు|తేదీ లేదు/i.test(text);
     fields=b.noDeadline && [7,15,21,30].includes(b.days)?{deadline_date:null,plan_length_days:b.days}:deadline(text)||(noDeadline?{deadline_date:null,plan_length_days:7}:null);
     if(fields && noDeadline) fields.deadline_date=null;
-    if(!fields) return res.status(422).json({field:'deadline'});
+    if(!fields) return [422,{field:'deadline'}];
   } else if(step===4){
     const normalized=text.replace(/[०-९]/g,c=>String('०१२३४५६७८९'.indexOf(c)));
     const duration=normalized.match(/(5|10|15|five|ten|fifteen|पाँच|पांच|दस|पंद्रह)\s*(?:minutes?|mins?|मिनट|நிமிடம்|நிமிடங்கள்|నిమిషాలు|నిమిషం)/iu);
@@ -117,10 +130,10 @@ router.post('/answer',async(req,res,next)=>{
     const time=b.time || parseCallTime(slotText).time;
     // A time with no duration ("8 baje", "evening") uses five minutes, the length of the first call.
     const mins=b.minutes || Number(duration?.[1]) || ({five:5,ten:10,fifteen:15,'पाँच':5,'पांच':5,'दस':10,'पंद्रह':15})[duration?.[1]?.toLowerCase()] || (/minutes?|mins?|मिनट|minat|நிமிட|నిమిష/i.test(normalized)?undefined:5);
-    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||'') || ![5,10,15].includes(mins)) return res.status(422).json({field:'time'});
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||'') || ![5,10,15].includes(mins)) return [422,{field:'time'}];
     fields={call_time:time,preferred_minutes:mins};
   } else {
-    if(!text && !b.skip) return res.sendStatus(422);
+    if(!text && !b.skip) return [422,null];
     const dial=b.skip?20:dialFromShare(estimateTargetShare(text,'English'));
     fields={day_answer:b.skip?null:text,start_dial:dial,dial,onboarded:1,onboarding_step:'ready'};
   }
@@ -131,13 +144,18 @@ router.post('/answer',async(req,res,next)=>{
     if(changed && text) messages.add({userId:u.id,role:'user',text,meta:{typed:!b.voice,voice:!!b.voice,mentorStep:step}});
     return changed;
   })();
-  res.status(saved?200:409).json(snapshot(users.get(u.id)));
- } catch(e){next(e);}
+  return [saved?200:409,snapshot(users.get(u.id))];
+}
+router.use((req,res,next)=>{req.mentor=current(req);return req.mentor?next():res.sendStatus(401);});
+router.use('/plans/:token/checkout',checkout);
+router.post('/answer',async(req,res,next)=>{
+  try { const [status,body]=await answerStep(req.mentor,req.body||{}); body?res.status(status).json(body):res.sendStatus(status); }
+  catch(e){next(e);}
 });
 // Audio stays in memory. Only an active call's owner can submit a spoken turn.
 const transcribing=new Set();
-router.post('/call/:id/transcribe',express.raw({type:['audio/webm','audio/mp4','audio/ogg'],limit:'1mb'}),async(req,res)=>{
-  const callId=Number(req.params.id);
+router.post(['/call/:id/transcribe','/stt'],express.raw({type:['audio/*','video/webm','video/mp4'],limit:'1mb'}),async(req,res)=>{
+  const callId=Number(req.params.id ?? req.query.callId);
   const live=db.prepare(`SELECT 1 FROM calls c JOIN mentor_calls m ON m.call_id=c.id
     WHERE c.id=? AND c.user_id=? AND c.ended_at IS NULL AND unixepoch(c.started_at)+m.seconds>?`).get(callId,req.mentor.id,Date.now()/1000);
   if(!live) return res.sendStatus(409);
@@ -148,7 +166,7 @@ router.post('/call/:id/transcribe',express.raw({type:['audio/webm','audio/mp4','
   try {
     const mime=req.headers['content-type'].split(';')[0].trim().toLowerCase();
     const form=new FormData();
-    form.append('file',new Blob([req.body],{type:mime}),'turn.'+mime.slice(6));
+    form.append('file',new Blob([req.body],{type:mime}),'turn.'+mime.split('/').pop());
     form.append('model','saaras:v4');
     form.append('mode','codemix');
     const r=await fetch('https://api.sarvam.ai/speech-to-text',{method:'POST',body:form,
@@ -163,6 +181,10 @@ router.use((req,res,next)=>{
   if(req.mentor.mentor_step!==6) return res.sendStatus(409);
   req.body={...req.body,userId:req.mentor.id};next();
 });
+// Server speech-to-text for phones whose browser has no speech recognition (iPhone Safari
+// without dictation, some Android browsers): the call screen records each turn and sends it
+// here. Only during the learner's own open call, and only when Sarvam is configured.
+router.get('/stt',(req,res)=>res.sendStatus(config.sarvam.enabled?204:503));
 router.use('/call',call);
 router.use('/turn',(req,res,next)=>req.body.mode==='call'?next():res.sendStatus(400),turn);router.use('/tts',tts);router.use('/status',status);
 export default router;

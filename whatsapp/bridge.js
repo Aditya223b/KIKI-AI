@@ -72,14 +72,40 @@ export function learnerId(secret, peer) {
 
 const ENTRY = /^(?:hi|hello|hey|नमस्ते|namaste)(?:[\s,]+kiki(?:\s*[·•:,.\-–—]?\s*([a-z]+\s?\d+|[a-z0-9_-]{3,20}))?)?[!.\s]*$/iu;
 
-export async function replyToNote({ id, text, typed, durationMs }, post = api) {
-  const profile = await post('user', { id });
+// Every message runs the mentor journey on the server: the 18+ and AI disclosure, the
+// five onboarding questions, then the call link. Replies are { text, clip?, speak? }.
+export async function replyToNote({ id, text, typed }, post = api) {
   // "Hi", "Hi Kiki", or "Hi Kiki · NIT2026" (a partner or campaign code from a poster or QR).
-  const entry = ENTRY.exec(String(text || '').trim());
-  if (entry?.[1]) await post('user/source', { id, code: entry[1].replace(/\s+/g, '') }).catch(() => {});
-  if (profile.messages.every(m => m.role === 'kiki') && entry) {
-    return profile.messages.map(m => m.text);
+  const code = ENTRY.exec(String(text || '').trim())?.[1]?.replace(/\s+/g, '');
+  const { replies } = await post('whatsapp/message', { id, text, typed: typed !== false, ...(code ? { code } : {}) });
+  return replies || [];
+}
+
+export async function fetchClip(clipPath) {
+  const base = process.env.KIKI_API_URL || 'http://127.0.0.1:3000';
+  const res = await fetch(base + clipPath, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error('clip HTTP ' + res.status);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+// The voice note for one reply: Kiki's recorded clip where one matches, else TTS.
+// Returns null when the reply is text only; throws when audio is unavailable.
+export async function voiceFor(reply, { clip = fetchClip, post = api, encode = opus } = {}) {
+  if (reply.clip) return encode(await clip(reply.clip));
+  if (reply.speak) return encode(await post('tts', { text: reply.speak }));
+  return null;
+}
+
+// Send each reply as a voice note followed by its text line. A failed voice note is
+// skipped: the text line still carries the question and its options.
+export async function sendReplies(send, replies, deps) {
+  for (const reply of replies) {
+    try {
+      const audio = await voiceFor(reply, deps);
+      if (audio) await send({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+    } catch (err) {
+      console.warn('Voice note skipped:', err.message);
+    }
+    if (reply.text) await send({ text: reply.text });
   }
-  const result = await post('turn', { userId: id, mode: 'chat', text, typed, durationMs, channel: 'whatsapp' });
-  return result.messages.filter(m => m.role === 'kiki').map(m => m.text);
 }

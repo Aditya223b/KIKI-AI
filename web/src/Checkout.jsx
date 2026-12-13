@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { signInFromLink } from './waLink.js';
 import './plan.css';
 
 async function api(url, body) {
@@ -81,6 +82,7 @@ export default function Checkout({ token }) {
     } else setOrder(result);
   }
   async function restore() {
+    await signInFromLink().catch(() => {});
     const menu = await api(base);
     setMenu(menu);
     const pending = saved();

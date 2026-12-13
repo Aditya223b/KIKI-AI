@@ -9,6 +9,7 @@ import * as player from '../voice/player.js';
 import { browserSttSupported } from '../voice/browserStt.js';
 import { isAndroid, openMic } from '../voice/recorder.js';
 import { listenForTurn } from '../voice/turn.js';
+import { transcribeTurn } from '../voice/serverStt.js';
 import { localize } from '../mentorI18n.js';
 
 const LANG_LABEL = { 'hi-IN': 'हिंदी', 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'kn-IN': 'ಕನ್ನಡ' };
@@ -303,11 +304,7 @@ export default function CallScreen({ user, onEnded, sarvam=false }) {
           try {
             if (!turn.audioBlob?.size) throw Error('empty recording');
             setPhase('thinking');
-            const response=await fetch('/mentor-api/call/'+start.callId+'/transcribe',{
-              method:'POST',body:turn.audioBlob,signal:AbortSignal.timeout(18000)
-            });
-            if(!response.ok) throw Error('transcription unavailable');
-            turn.text=(await response.json()).text;
+            turn.text=await transcribeTurn(turn.audioBlob,start.callId);
             turn.noise=!turn.text;
           } catch {
             serverVoice=false;

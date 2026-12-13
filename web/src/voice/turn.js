@@ -167,7 +167,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     done,
     // "Done talking": end the turn now and keep what was said.
     finishNow() {
-      if (currentText()) finish();
+      if (currentText() || (!useStt && recording)) finish();
     },
     // Has the person made any sound or said any words yet? (for silence prompts)
     heard() {

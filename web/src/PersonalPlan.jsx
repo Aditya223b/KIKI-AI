@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { signInFromLink } from './waLink.js';
 import './plan.css';
 
 const categories = {
@@ -80,8 +81,11 @@ export default function PersonalPlan({ token }) {
     [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    // A WhatsApp plan link signs this browser in first, so "Start practice" and checkout work.
+    const linked = signInFromLink().catch(() => null);
     async function load() {
       try {
+        await linked;
         const res = await fetch(
           '/mentor-api/plans/' + encodeURIComponent(token),
           { signal: controller.signal, cache: 'no-store' },

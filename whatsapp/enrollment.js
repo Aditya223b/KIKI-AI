@@ -1,18 +1,22 @@
 import { createHash } from 'node:crypto';
-import { api, opus } from './bridge.js';
+import { api, opus, sendReplies } from './bridge.js';
 
-export function deliverSignups(sock, resolveLearner) {
-  const key = process.env.KIKI_WORKER_TOKEN;
-  if (!key) return () => {};
+function workerRequest(key) {
   const base = process.env.KIKI_API_URL || 'http://127.0.0.1:3000';
-  async function request(path, body) {
+  return async function request(path, body) {
     const r = await fetch(base+'/internal/enrollment/'+path, {
       method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+key},
       body:JSON.stringify(body), signal:AbortSignal.timeout(8000),
     });
     if (!r.ok) throw Error('Enrollment API HTTP '+r.status);
-    return r.json();
-  }
+    return r.status === 204 ? {} : r.json();
+  };
+}
+
+export function deliverSignups(sock, resolveLearner) {
+  const key = process.env.KIKI_WORKER_TOKEN;
+  if (!key) return () => {};
+  const request = workerRequest(key);
   let active = true, timer;
   async function poll() {
     let delay = 2000;
@@ -42,4 +46,33 @@ export function deliverSignups(sock, resolveLearner) {
   }
   poll();
   return () => {active=false; clearTimeout(timer);};
+}
+
+// One step of post-call delivery: claim the next queued WhatsApp message (progress card,
+// plan link, payment link, call link), send it to the learner's chat, then acknowledge it.
+// Returns false when nothing is queued. A learner with no known chat is left to expire.
+export async function deliverOutboxOnce({ request, send, jidFor }) {
+  const { job } = await request('outbox/claim', {});
+  if (!job) return false;
+  const jid = jidFor(job.learner);
+  if (!jid) throw Error('No WhatsApp chat for this learner yet');
+  await sendReplies(payload => send(jid, payload), [job.reply]);
+  await request('outbox/delivered', { id: job.id, lease: job.lease });
+  return true;
+}
+
+export function deliverOutbox(sock, jidFor) {
+  const key = process.env.KIKI_WORKER_TOKEN;
+  if (!key) return () => {};
+  const request = workerRequest(key);
+  let active = true, timer;
+  async function poll() {
+    let delay = 3000;
+    try {
+      if (active && await deliverOutboxOnce({ request, jidFor, send: (jid, payload) => sock.sendMessage(jid, payload) })) delay = 300;
+    } catch { console.warn('Call follow-up delayed; queued messages will retry.'); }
+    finally { if (active) timer = setTimeout(poll, delay); }
+  }
+  poll();
+  return () => { active = false; clearTimeout(timer); };
 }

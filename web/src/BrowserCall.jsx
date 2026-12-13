@@ -1,3 +1,4 @@
+import { signInFromLink, expiredLink } from './waLink.js';
 import React, { useEffect, useState } from 'react';
 import CallScreen from './screens/CallScreen.jsx';
 import { setNaturalVoiceAvailable } from './voice/player.js';
@@ -6,6 +7,10 @@ import './mentor.css';
 // A single exchange also handles React StrictMode's double mount.
 let exchange;
 function openInvitation() {
+  if (new URLSearchParams(location.search).has('wa')) {
+    exchange=signInFromLink().catch(()=>{throw Error(expiredLink);});
+    return exchange;
+  }
   const key=new URLSearchParams(location.hash.slice(1)).get('join');
   if (!key) return exchange || Promise.resolve();
   history.replaceState(null,'',location.pathname);

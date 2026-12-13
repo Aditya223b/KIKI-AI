@@ -11,7 +11,8 @@ export async function openMic() {
   });
   const Ctx = window.AudioContext || window.webkitAudioContext;
   const ctx = new Ctx();
-  if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+  // iPhone Safari can leave resume() pending outside a tap: don't wait on it forever.
+  if (ctx.state === 'suspended') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]).catch(() => {});
   const source = ctx.createMediaStreamSource(stream);
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
