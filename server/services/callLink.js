@@ -37,6 +37,6 @@ export function publicOrigin() {
 }
 
 // Links Kiki sends on WhatsApp. Each carries a fresh signed token.
-export const callLink = (userId) => publicOrigin() + '/mentor?wa=' + makeCallToken(userId);
+export const callLink = (userId) => publicOrigin() + '/call?wa=' + makeCallToken(userId);
 export const planLink = (userId, planUrl) => publicOrigin() + planUrl + '?wa=' + makeCallToken(userId);
 export const payLink = (userId, planUrl) => publicOrigin() + planUrl + '/pay?wa=' + makeCallToken(userId);

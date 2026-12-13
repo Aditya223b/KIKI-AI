@@ -121,7 +121,10 @@ export const startExercise = db.transaction((user) => {
     const timeEn=seconds%60===0 ? (seconds/60)+' minutes' : Math.floor(seconds/60)+' min '+seconds%60+' sec';
     const timeHi=seconds%60===0 ? (seconds/60)+' मिनट' : Math.floor(seconds/60)+' मिनट '+seconds%60+' सेकंड';
     const mission = missionFor(user);
-    const text =
+    const previousRecap = previous && db.prepare('SELECT phrases_json FROM recaps WHERE call_id=?').get(previous.id);
+    const phrase = previousRecap && JSON.parse(previousRecap.phrases_json)?.phrases?.[0];
+    const reminder = phrase ? line(user,'Last time you practised “'+phrase+'”.','पिछली बार आपने “'+phrase+'” का अभ्यास किया था।') + ' ' : '';
+    const text = reminder +
       line(
         user,
         `We have ${timeEn}. You can start in your own language.`,

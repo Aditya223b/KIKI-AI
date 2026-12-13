@@ -33,6 +33,8 @@ export function followUp(user) {
 }
 
 export function queueFollowUp(user) {
+  // Verified learners receive their recap through the signup worker's phone outbox.
+  if (db.prepare('SELECT 1 FROM wa_journey WHERE learner=?').get(user.id)) return 0;
   if (!db.prepare('SELECT 1 FROM wa_learners WHERE learner=?').get(user.id)) return 0;
   const now = Date.now();
   const add = db.prepare('INSERT INTO wa_outbox(learner,payload,available,expires) VALUES (?,?,?,?)');

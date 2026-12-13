@@ -1,3 +1,4 @@
+import { queuePracticeRecap } from './whatsappJourney.js';
 import { db, calls, messages } from '../db.js';
 import { forgetCall } from './brain.js';
 import { buildRecap, postRecap } from './recap.js';
@@ -5,7 +6,7 @@ import { settle } from './minutesBank.js';
 
 // Code that reacts to a call ending for the first time (e.g. the WhatsApp follow-up).
 // A failing listener is logged and never undoes the hang-up.
-const finishListeners = [];
+const finishListeners = [queuePracticeRecap];
 export function onCallFinished(fn) {
   finishListeners.push(fn);
 }
@@ -57,7 +58,7 @@ export const finishCall = db.transaction((user, call) => {
   if (!alreadyEnded)
     for (const fn of finishListeners) {
       try {
-        fn(user, ended);
+        fn(user, ended, recap, durationSec);
       } catch {
         console.warn('A call follow-up could not be queued.');
       }

@@ -7,7 +7,7 @@ import makeSocket, { DisconnectReason, downloadMediaMessage, jidNormalizedUser, 
   useMultiFileAuthState } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-terminal';
 import pino from 'pino';
-import { learnerId, replyToNote, sendReplies, transcribe } from './bridge.js';
+import { learnerId, sendReplies, transcribe } from './bridge.js';
 
 process.umask(0o077);
 const dir = path.resolve(process.env.WA_STATE_DIR || '../data/whatsapp');
@@ -53,7 +53,13 @@ async function handle(sock, msg, jid, id, content) {
   }
   let replies;
   try {
-    replies = await replyToNote({ id, text, typed: !audio });
+    const response=await fetch((process.env.KIKI_API_URL || 'http://127.0.0.1:3000')+'/internal/enrollment/reply',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.KIKI_WORKER_TOKEN},
+      body:JSON.stringify({id,text,voice:!!audio}),signal:AbortSignal.timeout(10000)
+    });
+    if(!response.ok) throw Error('Enrollment reply HTTP '+response.status);
+    const {line}=await response.json();
+    replies=[/https?:\/\//.test(line) ? {text:line} : {text:line,speak:line}];
   } catch (err) {
     console.warn('Kiki API:', err.message);
     await send({ text: 'I couldn’t finish that reply. Please try again in a moment.' });

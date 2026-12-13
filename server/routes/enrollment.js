@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { db, users, messages } from '../db.js';
-import { createWithGreeting } from './user.js';
+import { joinJourney, intro, journeyReply, redeem, queueDue } from '../services/whatsappJourney.js';
+import { finishExpired } from '../services/finishCall.js';
+import { recordSource } from '../services/source.js';
+import { db, users } from '../db.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -20,6 +22,8 @@ db.exec(`
     challenge TEXT, available INTEGER NOT NULL, expires INTEGER NOT NULL, lease TEXT
   );
 `);
+if (!db.prepare('PRAGMA table_info(login_attempts)').all().some(c=>c.name==='entry_code'))
+  db.exec('ALTER TABLE login_attempts ADD COLUMN entry_code TEXT');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('hex');
 const minute = 60000;
@@ -55,7 +59,7 @@ enrollment.post('/start', (req,res) => {
     return res.status(429).json({error:'Too many code requests. Try again in an hour.'});
   const id = token(), code = String(randomInt(100000,1000000));
   db.transaction(() => {
-    db.prepare('INSERT INTO login_attempts(id,phone,source,created,digest) VALUES(?,?,?,?,?)').run(id,phone,source,now,hash(id+code));
+    db.prepare('INSERT INTO login_attempts(id,phone,source,created,digest,entry_code) VALUES(?,?,?,?,?,?)').run(id,phone,source,now,hash(id+code),String(req.body.src || '').slice(0,50));
     enqueue.run(phone,code,'code',id,now,now+ttl);
   })();
   res.status(202).json({ challenge:id, channel:'whatsapp' });
@@ -77,15 +81,25 @@ enrollment.post('/verify', (req,res) => {
     const id = existing?.learner || attempt.learner;
     if (!existing) {
       db.prepare('INSERT INTO enrollments VALUES (?,?,?)').run(attempt.phone,id,now);
-      const user = users.get(id) || createWithGreeting(id);
-      if (!user.onboarded) {
-        const history = messages.listChat(id);
-        const notes = history.some(m => m.role === 'user') ? history.filter(m=>m.role==='kiki').slice(-1) : history.filter(m=>m.role==='kiki');
-        for (const note of notes) enqueue.run(attempt.phone,note.text,'voice',null,now,now+86400000);
-      }
+    }
+    if (!users.get(id)) users.create(id);
+    if (joinJourney(id)) {
+      recordSource(id,attempt.entry_code);
+      enqueue.run(attempt.phone,intro,'voice',null,now,now+86400000);
     }
     db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),id,now+sessionAge);
   })();
+  res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true});
+});
+
+enrollment.post('/join', (req,res)=>{
+  const value=token();
+  const id=db.transaction(()=>{
+    const learner=redeem(req.body.key);
+    if(learner) db.prepare('INSERT INTO login_sessions VALUES(?,?,?)').run(hash(value),learner,Date.now()+sessionAge);
+    return learner;
+  })();
+  if(!id) return res.status(401).json({error:'This link expired or was already opened. Ask Kiki for a new call link.'});
   res.cookie('kiki_session',value,{httpOnly:true,sameSite:'lax',secure:req.secure,maxAge:sessionAge,path:'/'}).json({signedIn:true});
 });
 
@@ -95,9 +109,28 @@ workerJobs.use((req,res,next) => {
   if (!key || !timingSafeEqual(Buffer.from(hash(req.headers.authorization || '')),Buffer.from(hash('Bearer '+key)))) return res.sendStatus(403);
   next();
 });
+workerJobs.post('/reply',(req,res)=>{
+  const {id,text,voice}=req.body;
+  let line=journeyReply(id,text,voice===true);
+  if(line===null && db.prepare('SELECT 1 FROM enrollments WHERE learner=?').get(id)) {
+    joinJourney(id); line=intro;
+  }
+  if(line===null) {
+    const entry=String(text||'').match(/^hi kiki\s*[·:,-]?\s+([a-z0-9_-]{2,50})[.!]?$/i);
+    const link=new URL('/',process.env.KIKI_PUBLIC_ORIGIN || 'http://localhost:3000');
+    if(entry) link.searchParams.set('code',entry[1]);
+    line='Hi, I’m Kiki. Verify your WhatsApp number to start English practice: '+link.href;
+  }
+  res.json({line});
+});
 workerJobs.post('/claim', (_req,res) => {
   const now = Date.now();
   const job = db.transaction(() => {
+    const expired=db.prepare(`SELECT DISTINCT c.user_id FROM calls c JOIN mentor_calls m ON m.call_id=c.id
+      JOIN wa_journey j ON j.learner=c.user_id WHERE c.ended_at IS NULL
+      AND unixepoch(c.started_at)+m.seconds<=? LIMIT 10`).all(Math.floor(now/1000));
+    for (const call of expired) finishExpired(users.get(call.user_id));
+    queueDue(now);
     const row = db.prepare('SELECT * FROM outbound_notes o WHERE available<=? AND expires>? AND NOT EXISTS (SELECT 1 FROM outbound_notes prior WHERE prior.phone=o.phone AND prior.id<o.id AND prior.expires>?) ORDER BY id LIMIT 1').get(now,now,now);
     if (!row) return null;
     row.lease = token();

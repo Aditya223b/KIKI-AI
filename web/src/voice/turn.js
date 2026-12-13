@@ -154,7 +154,7 @@ export function listenForTurn({ lang, mic, silenceEndMs = 1200, record = false, 
     if (noiseOnly) {
       noise = true;
       finish();
-    } else if (over || now - t0 > MAX_TURN_MS) finish();
+    } else if (over || now - t0 > (record ? 27000 : MAX_TURN_MS)) finish();
   }, 100);
 
   try {

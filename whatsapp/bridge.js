@@ -11,7 +11,9 @@ async function transcribeClip(bytes, mime, filename) {
   const key = process.env.SARVAM_API_KEY?.trim();
   if (!key || key.startsWith('your_')) throw new Error('Sarvam transcription is not configured');
   const body = new FormData();
-  body.append('file', new Blob([bytes], { type: mime }), filename);
+  // Sarvam accepts the base media type and rejects WhatsApp's codec parameter.
+  const mediaType = mime.split(';', 1)[0].trim().toLowerCase();
+  body.append('file', new Blob([bytes], { type: mediaType }), filename);
   body.append('model', 'saaras:v4');
   body.append('mode', 'codemix');
   const response = await fetch('https://api.sarvam.ai/speech-to-text', {

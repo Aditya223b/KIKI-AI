@@ -35,11 +35,12 @@ export function landingServer(app) {
     req.url=url.pathname+url.search;
     app.handle(req,res,next);
   });
-  site.use('/mentor-voice',express.static(path.join(config.webDist,'mentor-voice')));
+  site.get('/mentor',(req,res)=>res.redirect(308,'/'+new URL(req.originalUrl,'http://localhost').search));
+  site.get('/mentor-qr.png',(_req,res)=>res.sendFile(path.join(config.webDist,'mentor-qr.png')));
   site.use('/assets',express.static(path.join(config.webDist,'assets')));
   site.get('/kiki-intro.mp4',(req,res)=>res.sendFile(path.join(config.webDist,'kiki-intro.mp4'),err=>err && !res.headersSent && res.sendStatus(404)));
-  site.get(['/','/practice','/mentor','/partner/:code','/u/:token','/u/:token/pay'],(req,res)=>{
-    if (req.path==='/practice' && !session(req)) return res.redirect('/');
+  site.get(['/','/practice','/call','/partner/:code','/u/:token','/u/:token/pay'],(req,res)=>{
+
     res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(config.webDist,'index.html'),'utf8')
       .replace('<head>', '<head><meta name="kiki-site" content="learners">'));
   });

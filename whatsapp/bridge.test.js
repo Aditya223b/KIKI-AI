@@ -58,9 +58,11 @@ test('the voice worker sends mixed-language audio to Sarvam and reads its transc
     assert.equal(url,'https://api.sarvam.ai/speech-to-text');
     assert.equal(request.headers['api-subscription-key'],'fixture-key');
     assert.equal(request.body.get('mode'),'codemix');
+    assert.equal(request.body.get('file').type, 'audio/ogg');
+    assert.equal(await request.body.get('file').text(), 'fixture');
     return Response.json({transcript:'आज मेरा interview है।'});
   });
-  assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg',3),'आज मेरा interview है।');
+  assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg; codecs=opus',3),'आज मेरा interview है।');
 });
 
 test('"Hi Kiki · CODE" passes the entry code along; plain "Hi Kiki" and "Hi Priya" pass none', async () => {
@@ -142,9 +144,9 @@ test('a new learner is onboarded over WhatsApp with the five mentor questions', 
   assert.equal((await say(post, id, '2'))[0].clip, '/mentor-voice/4-hi.m4a');
   assert.equal((await say(post, id, '2'))[0].clip, '/mentor-voice/5-hi.m4a');
   const done = texts(await say(post, id, 'skip'));
-  assert.match(done, /Ready\? Tap to talk to me 📞 http:\/\/127\.0\.0\.1:\d+\/mentor\?wa=/);
+  assert.match(done, /Ready\? Tap to talk to me 📞 http:\/\/127\.0\.0\.1:\d+\/call\?wa=/);
   // Asking to talk later sends a fresh call link.
-  assert.match(texts(await say(post, id, 'call')), /Tap to talk to me 📞 .*\/mentor\?wa=/);
+  assert.match(texts(await say(post, id, 'call')), /Tap to talk to me 📞 .*\/call\?wa=/);
 });
 
 test('a learner who goes quiet resumes on the same question', { skip: noServer }, async t => {
@@ -216,7 +218,7 @@ test('after each call the progress card, plan link and payment link arrive on Wh
   assert.match(first, /1 call\(s\) left/);
   assert.match(first, /\/u\/[a-f0-9]{48}\?wa=/);
   assert.match(first, /\/u\/[a-f0-9]{48}\/pay\?wa=/);
-  assert.match(first, /Tap to talk to me 📞 .*\/mentor\?wa=/);
+  assert.match(first, /Tap to talk to me 📞 .*\/call\?wa=/);
   // The plan and payment links sign in the same learner on a fresh phone.
   const fresh = browser();
   assert.equal((await fresh('/mentor-api/link', { token: tokenIn(/\/pay\?wa=[\w.-]+/.exec(first)[0]) }))[0], 200);
@@ -224,8 +226,8 @@ test('after each call the progress card, plan link and payment link arrive on Wh
   await call();
   const second = await drain();
   assert.match(second, /\/pay\?wa=/);
-  assert.doesNotMatch(second, /\/mentor\?wa=/);
+  assert.doesNotMatch(second, /\/call\?wa=/);
   const ask = texts(await say(post, id, 'call'));
   assert.match(ask, /\/pay\?wa=/);
-  assert.doesNotMatch(ask, /\/mentor\?wa=/);
+  assert.doesNotMatch(ask, /\/call\?wa=/);
 });
