@@ -5,7 +5,7 @@ export function listenDuringReply(mic, onSpeech) {
   const ctx=mic.context, processor=ctx.createScriptProcessor(2048,1,1);
   const silent=ctx.createGain();
   silent.gain.value=0;
-  let chunks=[],active=false,closed=false,loud=0,quiet=0,samples=0;
+  let chunks=[],active=false,closed=false,gap=0,loud=0,quiet=0,samples=0;
   let floor=.008, peak=0, trough=Infinity;
   let resolve;
   const done=new Promise(r=>{resolve=r;});
@@ -45,11 +45,13 @@ export function listenDuringReply(mic, onSpeech) {
       // changing speech envelope and reject high-frequency broadband noise.
       const frequency=crossings/(2*seconds);
       if(voiced && frequency>=65 && frequency<=3200){
-        loud+=seconds;
+        gap=0; loud+=seconds;
         peak=Math.max(peak,rms); trough=Math.min(trough,rms);
-        if(loud>=.38 && peak>trough*1.45){active=true;onSpeech();}
+        if(loud>=.48 && peak>trough*1.45){active=true;onSpeech();}
       }else{
-        loud=0; peak=0; trough=Infinity;
+        // Keep evidence across short consonants and gaps between syllables.
+        gap+=seconds;
+        if(gap>.11){loud=0; peak=0; trough=Infinity;}
       }
     }else{
       quiet=voiced?0:quiet+seconds;

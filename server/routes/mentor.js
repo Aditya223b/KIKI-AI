@@ -27,6 +27,7 @@ import { deleteLearner, exportLearner, policies, phoneDigest } from '../services
 import { link, linkLifetime } from '../services/callLink.js';
 import { queueNote } from '../services/messaging.js';
 import '../services/callScores.js';
+import { synthesize, ttsEnabled } from '../services/tts.js';
 import { exerciseTurn, touchCall } from '../services/mentorCall.js';
 import { logSafety } from '../services/safety.js';
 import { minutesLeft } from '../services/minutesBank.js';
@@ -276,6 +277,12 @@ router.post(['/call/:id/transcribe','/stt'],express.raw({type:['audio/*','video/
           exerciseVersion:numeric('x-kiki-version'),responseMs:numeric('x-kiki-response-ms'),speechMs:numeric('x-kiki-speech-ms'),
           interrupted:req.get('x-kiki-interrupted')==='1'});
       } catch {console.warn('Voice reply delayed; returning transcript for turn retry');}
+    }
+    if (reply?.text && !reply.action && ttsEnabled()) {
+      // Start the first audible sentence while the transcript travels to the phone.
+      // The playback request shares the in-flight synthesis promise.
+      const first=reply.text.length>90 && reply.text.match(/^(.{8,}?[.!?।])\s+/);
+      void synthesize(first ? first[1] : reply.text).catch(()=>{});
     }
     res.json({text,reply});
   } catch {

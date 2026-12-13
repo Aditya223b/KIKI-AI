@@ -12,6 +12,7 @@ import { localLine, callLines } from './mentorI18n.js';
 import { journeyTarget } from './journeyCard.js';
 import { coachReply, dailyFocus } from './conversationCoach.js';
 import { dailyLimitReached } from './usage.js';
+import { casualFollowup } from './firstCallVoice.js';
 import { readCallProfile, onboardingPrompt, onboardingAnswer, saveCallProfile } from './callOnboarding.js';
 import { memoryContext } from './learnerMemory.js';
 
@@ -183,7 +184,7 @@ export const startExercise = db.transaction((user) => {
     const prior = row && JSON.parse(row.state);
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
     const focus = dailyFocus(mission.category, prior?.focus, day);
-    const state = { mission, focus, expression: prior?.expression || null, stage: onboarding ? 'onboarding' : 'think', text, messageId: first.id };
+    const state = { firstConversation: Boolean(fromWhatsApp && !previous), mission, focus, expression: prior?.expression || null, stage: onboarding ? 'onboarding' : 'think', text, messageId: first.id };
     db.prepare(
       'INSERT INTO mentor_calls(call_id,seconds,state,last_seen) VALUES (?,?,?,?)',
     ).run(call.id, seconds, JSON.stringify(state), now);
@@ -358,7 +359,7 @@ export async function exerciseTurn(user, call, input) {
     !spoken ||
     (typeof input.sttConfidence === 'number'
       ? input.sttConfidence < config.behaviour.sttMinConfidence
-      : (state.stage !== 'onboarding' && normalize(spoken).split(' ').length < 2))
+      : (!state.firstConversation && state.stage !== 'onboarding' && normalize(spoken).split(' ').length < 2))
   ) {
     state.text = spoken
       ? tell(
@@ -402,6 +403,10 @@ export async function exerciseTurn(user, call, input) {
     const history=messages.listCall(call.id,8).map(({role,text})=>({role,text}));
     profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached(),history);
     state.text = profileUpdate.text;
+    if(profileUpdate.evidence && !input.typed) {
+      state.focus.evidence=profileUpdate.evidence;
+      meta.coaching={aim:state.focus.aim,evidence:profileUpdate.evidence};
+    }
     if(!profileUpdate.next) {
       const updated={...user,goal_category:profileUpdate.profile.goal==='skipped' ? 'personal' : keywordGoal(profileUpdate.profile.goal),deadline_date:profileUpdate.dated?.deadline_date ?? user.deadline_date};
       state.mission=missionFor(updated);
@@ -431,6 +436,10 @@ export async function exerciseTurn(user, call, input) {
     state.expression ||= coached?.introduced || null;
     if(coached?.journey && !input.typed) meta.journey=coached.journey;
     meta.coaching = { aim: focus.aim, evidence: input.typed ? null : coached?.evidence || null };
+  } else if (state.firstConversation && user.comfort_language==='English') {
+    const history=messages.listCall(call.id,8);
+    state.text=casualFollowup(spoken,history) || (state.text==='What happened next?' ? 'What was that like for you?' : 'What happened next?');
+    state.stage='conversation';
   } else if (/oxymoron|palindrome/i.test(spoken) && /mean|backward|backword|reverse|difference|मतलब/i.test(spoken)) {
     state.text = tell('A palindrome reads the same backwards, like “level”. An oxymoron puts opposite ideas together, like “deafening silence”.',
       '“Level” को उल्टा पढ़ें तो भी “level” है। इसे palindrome कहते हैं। Oxymoron में दो उलटे विचार साथ आते हैं, जैसे “deafening silence”।');
@@ -515,10 +524,7 @@ export async function exerciseTurn(user, call, input) {
     if (latest.version !== row.version) return snapshot(latest);
     if(profileUpdate) {
       saveCallProfile(user.id,profileUpdate);
-      if(!profileUpdate.next) {
-        const limit=Math.min(row.seconds,Math.ceil((Date.now()-Date.parse(call.started_at))/1000)+150);
-        db.prepare('UPDATE mentor_calls SET seconds=? WHERE call_id=?').run(limit,call.id);
-      }
+
     }
     const unlocked = [];
     if (credit && !words.get(user.id, credit)) {

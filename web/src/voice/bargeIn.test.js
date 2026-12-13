@@ -13,8 +13,8 @@ test('sustained speech cancels playback once and keeps the opening audio', async
   frame(.1);frame(0);assert.equal(interruptions,0);
   for(let i=0;i<40;i++) frame(.12);
   assert.equal(interruptions,0);
-  frame(0);
-  for(let i=0;i<14;i++) frame(i%4<2 ? .07 : .15);
+  for(let i=0;i<6;i++) frame(0);
+  for(let i=0;i<20;i++) frame(i%4===0 ? 0 : i%4<2 ? .07 : .15);
   for(let i=0;i<40;i++) frame(0);
   const result=await turn.done;
   assert.equal(interruptions,1);
