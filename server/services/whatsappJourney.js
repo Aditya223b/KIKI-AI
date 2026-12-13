@@ -79,7 +79,7 @@ export function redeem(key) {
   if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return null;
   return db.prepare('DELETE FROM wa_links WHERE digest=? AND expires>? RETURNING learner').get(hash(key),Date.now())?.learner;
 }
-function targetDate(text, now) {
+export function targetDate(text, now) {
   if (/தேதி இல்லை|கெடு இல்லை|గడువు లేదు|తేదీ లేదు|कोई तारीख तय नहीं|कोई समय सीमा नहीं|कोई डेडलाइन नहीं|no (?:fixed |specific )?(?:deadline|date)|no rush|कोई तारीख नहीं|koi (?:date|deadline) nahi/i.test(text)) return {deadline_date:null,plan_length_days:7};
   const base=indiaDate(now);
   const parsed=deadline(text,base);

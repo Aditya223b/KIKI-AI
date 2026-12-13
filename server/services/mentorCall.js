@@ -2,6 +2,7 @@
 import { db, calls, messages, words } from '../db.js';
 import {finishCall} from './finishCall.js';
 import {allowance,reserve,bankLimits} from './minutesBank.js';
+import { keywordGoal } from './goalInputs.js';
 import { rules } from './policy.js';
 import { logSafety } from './safety.js';
 import { config } from '../config.js';
@@ -10,6 +11,7 @@ import { checkGuardrails, blockedLine, LINES, HELPLINE } from './guardrails.js';
 import { localLine, callLines } from './mentorI18n.js';
 import { coachReply, dailyFocus } from './conversationCoach.js';
 import { dailyLimitReached } from './usage.js';
+import { readCallProfile, onboardingPrompt, onboardingAnswer, saveCallProfile } from './callOnboarding.js';
 import { memoryContext } from './learnerMemory.js';
 
 db.exec(`
@@ -158,6 +160,9 @@ export const startExercise = db.transaction((user) => {
     const reminder = openerReminder(user, previous, mission);
     // Every call opens by saying Kiki is an AI.
     const disclosure = line(user, 'Hi, I’m Kiki, your AI practice partner.', 'नमस्ते, मैं Kiki हूँ, आपकी AI प्रैक्टिस साथी।') + ' ';
+    const fromWhatsApp = db.prepare('SELECT 1 FROM wa_journey WHERE learner=?').get(user.id);
+    const profile = fromWhatsApp && readCallProfile(user);
+    const onboarding = profile && onboardingPrompt(profile,user.comfort_language);
     const text = disclosure + reminder +
       line(
         user,
@@ -166,7 +171,7 @@ export const startExercise = db.transaction((user) => {
         callLines.start(callLines.time(seconds)),
       ) +
       ' ' +
-      (!user.goal_text && !previous && user.comfort_language==='English' ? 'What would you like to talk through today?' : mission.prompt);
+      (onboarding || mission.prompt);
     const first = messages.add({
       userId: user.id,
       callId: call.id,
@@ -177,7 +182,7 @@ export const startExercise = db.transaction((user) => {
     const prior = row && JSON.parse(row.state);
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
     const focus = dailyFocus(mission.category, prior?.focus, day);
-    const state = { mission, focus, expression: prior?.expression || null, stage: 'think', text, messageId: first.id };
+    const state = { mission, focus, expression: prior?.expression || null, stage: onboarding ? 'onboarding' : 'think', text, messageId: first.id };
     db.prepare(
       'INSERT INTO mentor_calls(call_id,seconds,state,last_seen) VALUES (?,?,?,?)',
     ).run(call.id, seconds, JSON.stringify(state), now);
@@ -331,7 +336,7 @@ export async function exerciseTurn(user, call, input) {
     extra = {},
     credit = null;
   const wasStage = state.stage;
-  let crisis = false;
+  let crisis = false, profileUpdate = null;
   if (state.action || guard.type === 'crisis') {
     if (state.action !== 'end_call') {
       // Practice stops: a caring line and the helpline, the call ends, and its minutes are free.
@@ -352,7 +357,7 @@ export async function exerciseTurn(user, call, input) {
     !spoken ||
     (typeof input.sttConfidence === 'number'
       ? input.sttConfidence < config.behaviour.sttMinConfidence
-      : normalize(spoken).split(' ').length < 2)
+      : (state.stage !== 'onboarding' && normalize(spoken).split(' ').length < 2))
   ) {
     state.text = spoken
       ? tell(
@@ -390,13 +395,22 @@ export async function exerciseTurn(user, call, input) {
       ) +
       ' ' +
       (state.suggestion || state.mission.prompt);
+  } else if (state.stage === 'onboarding') {
+    profileUpdate = await onboardingAnswer(user,readCallProfile(user),spoken,config.llm.enabled && !dailyLimitReached());
+    state.text = profileUpdate.text;
+    if(!profileUpdate.next) {
+      const updated={...user,goal_category:profileUpdate.profile.goal==='skipped' ? 'personal' : keywordGoal(profileUpdate.profile.goal),deadline_date:profileUpdate.dated?.deadline_date ?? user.deadline_date};
+      state.mission=missionFor(updated);
+      state.focus=dailyFocus(state.mission.category,null,new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(Date.now()));
+      state.stage='think';
+    }
   } else if (config.llm.enabled && !dailyLimitReached()) {
     const focus = state.focus || dailyFocus(state.mission.category, null,
       new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(Date.parse(call.started_at)));
     const history = messages.listCall(call.id, 10).map(({ role, text }) => ({ role, text }));
     let coached;
     try {
-      coached = await coachReply({ focus, history, learner: spoken, expression: state.expression, goal: user.goal_text,
+      coached = await coachReply({ focus, history, learner: spoken, expression: state.expression, profile: readCallProfile(user), goal: user.goal_text,
         deadline: user.deadline_date, comfort: user.comfort_language, dial: user.dial,
         remembered: memoryContext(user.id).slice(0, 4).map(item => item.text) });
     } catch { console.warn('Adaptive call reply unavailable'); }
@@ -494,6 +508,7 @@ export async function exerciseTurn(user, call, input) {
     if (expired() || calls.get(call.id).ended_at) return terminal();
     const latest = rowFor(call.id);
     if (latest.version !== row.version) return snapshot(latest);
+    if(profileUpdate) saveCallProfile(user.id,profileUpdate);
     const unlocked = [];
     if (credit && !words.get(user.id, credit)) {
       words.insert(user.id, credit, 'English', 'can_say', 1);

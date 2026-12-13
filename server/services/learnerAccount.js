@@ -75,6 +75,7 @@ export function exportLearner(id, memoryMap) {
     exportedAt: new Date().toISOString(),
     profile: {
       name: user.name, comfortLanguage: user.comfort_language, motherTongue: user.mother_tongue, targetLanguage: user.target_lang,
+      callOnboarding: user.call_profile ? JSON.parse(user.call_profile) : null,
       goal: user.goal_text || user.goal, goalCategory: user.goal_category, deadline: user.deadline_date, planLengthDays: user.plan_length_days,
       callTime: user.call_time, adultConfirmedAt: user.adult_at, joinedAt: user.created_at,
       whatsapp: journey ? { dailyTime: journey.daily_time, quietStart: journey.quiet_start, quietEnd: journey.quiet_end, paused: Boolean(journey.paused) } : null,

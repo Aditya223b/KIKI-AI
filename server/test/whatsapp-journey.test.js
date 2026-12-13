@@ -103,12 +103,26 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(session.user.id,id);
     const call=await (await post('/mentor-api/call/start',{userId:'other'},{cookie})).json();
     assert.ok(call.callId);
+    assert.equal(call.stage,'onboarding');
+    assert.match(call.kiki.text,/actually use/);
     assert.equal(call.maxCallSeconds,300);
     const stt=url+'/mentor-api/call/'+call.callId+'/transcribe';
     const clip={method:'POST',headers:{'content-type':'audio/mp4'},body:Buffer.from('fixture')};
     assert.equal((await fetch(stt,clip)).status,401);
     assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,503);
-    assert.equal((await post('/mentor-api/turn',{callId:call.callId,mode:'call',text:'I work in a school',typed:true,requestId:'turn-one',exerciseVersion:0},{cookie})).status,200);
+    const onboardTurn=async (text,exerciseVersion)=> (await post('/mentor-api/turn',{
+      callId:call.callId,mode:'call',text,typed:true,requestId:'onboard-'+exerciseVersion,exerciseVersion
+    },{cookie})).json();
+    const detail=await onboardTurn('I work in a school',0);
+    assert.equal(detail.stage,'onboarding');
+    assert.deepEqual(await onboardTurn('I work in a school',0),detail);
+    assert.match(detail.text,/felt tricky/);
+    assert.match((await onboardTurn('I lose track of my point',1)).text,/how much time/i);
+    assert.equal((await onboardTurn('ten minutes',2)).stage,'think');
+    const savedProfile=JSON.parse(users.get(id).call_profile);
+    assert.equal(savedProfile.situation,'I work in a school');
+    assert.equal(savedProfile.difficulty,'I lose track of my point');
+    assert.equal(users.get(id).preferred_minutes,10);
     for(let i=0;i<2;i++) assert.equal((await post('/mentor-api/call/end',{callId:call.callId},{cookie})).status,200);
     assert.equal((await fetch(stt,{...clip,headers:{...clip.headers,cookie}})).status,409);
     const recap=(await worker('claim')).job;
