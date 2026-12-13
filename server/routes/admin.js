@@ -9,6 +9,7 @@ import { db, dbPath, users, memory } from '../db.js';
 import { publicUser } from '../services/userView.js';
 import { pacificDay } from '../services/usage.js';
 import { ttsInfo } from '../services/tts.js';
+import { listPayments, refundPayment } from '../services/payments.js';
 
 const router = Router();
 const startedAt = new Date().toISOString();
@@ -207,6 +208,18 @@ router.get('/user/:id', (req, res) => {
       return { id: m.id, role: m.role, kind: m.kind, callId: m.call_id, text: m.text, at: m.created_at, special: meta.special || null, recasts: meta.recasts || [], typed: Boolean(meta.typed) };
     }),
   });
+});
+
+// Payments and the Refund action. The refund rule (days since paying, share of minutes used)
+// comes from policies.json; services/payments.js checks it again before anything moves.
+router.get('/payments', (req, res) => res.json({ payments: listPayments() }));
+router.post('/payments/:id/refund', async (req, res) => {
+  try {
+    res.json(await refundPayment(req.params.id));
+  } catch (e) {
+    if (!e.status) console.error('[admin] refund failed');
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'refund_failed' });
+  }
 });
 
 export default router;

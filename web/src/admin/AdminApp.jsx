@@ -22,6 +22,99 @@ async function adminGet(path) {
   return res.json();
 }
 
+async function adminPost(path) {
+  const res = await fetch(`/api/admin${path}`, { method: 'POST', headers: { 'x-admin-key': getKey() } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+const refundWhy = {
+  too_late: 'Past the refund window',
+  too_much_used: 'Too many minutes used',
+  already_refunded: 'Refunded',
+  not_paid: 'Not paid',
+};
+
+// Payments, newest first, with a Refund button where the refund rule allows one.
+function Payments() {
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState('');
+  const load = useCallback(() => {
+    adminGet('/payments')
+      .then((d) => setRows(d.payments))
+      .catch((e) => setNote(e.message));
+  }, []);
+  useEffect(load, [load]);
+  async function refund(p) {
+    if (!window.confirm(`Refund ₹${fmt(p.amount / 100)} to ${p.name || 'this learner'}? Their unused minutes from it are removed.`)) return;
+    setBusy(p.id);
+    setNote('');
+    try {
+      const r = await adminPost(`/payments/${p.id}/refund`);
+      setNote(`Refunded (${r.providerRef}). ${Math.round(r.removedSeconds / 60)} min removed.`);
+    } catch (e) {
+      setNote(`Refund refused: ${refundWhy[e.message] || e.message}`);
+    }
+    setBusy(null);
+    load();
+  }
+  return (
+    <Card title={`Payments${rows ? ` (${rows.length})` : ''}`} right={note && <span className="text-xs text-slate-500">{note}</span>}>
+      <div className="-mx-4 overflow-x-auto">
+        <table className="w-full min-w-[640px] text-left text-sm">
+          <thead className="text-xs uppercase tracking-wide text-slate-400">
+            <tr>
+              {['Learner', 'Plan', 'Amount', 'Mode', 'Status', 'Paid', 'Used', ''].map((h) => (
+                <th key={h} className="px-4 py-2 font-medium">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(rows || []).map((p) => (
+              <tr key={p.id} className="border-t border-slate-100">
+                <td className="px-4 py-2">{p.name || <span className="text-slate-400">Unnamed</span>}</td>
+                <td className="px-4 py-2">
+                  {p.option} · {p.minutes} min
+                </td>
+                <td className="px-4 py-2 tabular-nums">₹{fmt(p.amount / 100)}</td>
+                <td className="px-4 py-2">{p.mode}</td>
+                <td className="px-4 py-2">{p.status}</td>
+                <td className="whitespace-nowrap px-4 py-2 text-slate-500">{p.paidAt ? new Date(p.paidAt).toLocaleDateString('en-IN') : '—'}</td>
+                <td className="px-4 py-2 tabular-nums">{p.refund ? `${p.refund.usedPercent}%` : '—'}</td>
+                <td className="px-4 py-2 text-right">
+                  {p.refund?.ok ? (
+                    <button
+                      type="button"
+                      disabled={busy === p.id}
+                      onClick={() => refund(p)}
+                      className="rounded-lg bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                    >
+                      {busy === p.id ? 'Refunding…' : 'Refund'}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-slate-400">{p.refund ? refundWhy[p.refund.reason] || '' : ''}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {rows && !rows.length && (
+              <tr>
+                <td colSpan={8} className="px-4 py-2 text-slate-400">
+                  No payments yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
 const fmt = (n) => (n ?? 0).toLocaleString('en-IN');
 const ago = (iso) => {
   if (!iso) return '—';
@@ -401,6 +494,8 @@ export default function AdminApp() {
                 </div>
               </Card>
             </div>
+
+            <Payments />
 
             <div className="grid gap-4 lg:grid-cols-3">
               <Card title="Recent calls">

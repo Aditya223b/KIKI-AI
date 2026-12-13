@@ -138,6 +138,15 @@ test('checkout ownership, cancellation, concurrent demo credits, signed test gat
     .digest('hex');
   assert.equal((await action(a, external.id, 'confirm', proof)).status, 409);
   paid = true;
+  // A verified browser confirm, a status check and a success redirect never credit: only the webhook.
+  const before = allowance(a.user).balanceSeconds;
+  const confirmed = await action(a, external.id, 'confirm', proof);
+  assert.equal(confirmed.status, 200);
+  const shown = await confirmed.json();
+  assert.equal(shown.status, 'pending');
+  assert.equal(shown.captured, true);
+  assert.equal((await (await action(a, external.id, 'status')).json()).status, 'pending');
+  assert.equal(allowance(a.user).balanceSeconds, before);
   const event = JSON.stringify({
     event: 'payment.captured',
     payload: { payment: { entity: payment() } },
@@ -163,6 +172,11 @@ test('checkout ownership, cancellation, concurrent demo credits, signed test gat
   ]))
     assert.equal(response.status, 200);
   assert.equal(allowance(a.user).balanceSeconds, 170 * 60);
+  assert.equal((await (await action(a, external.id, 'status')).json()).status, 'paid');
+  // The same payment id again (a retried webhook) credits nothing more.
+  assert.equal((await hook(signature)).status, 200);
+  assert.equal(allowance(a.user).balanceSeconds, 170 * 60);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM payment_events WHERE payment_id='pay_fixture'").get().n, 1);
   process.env.RAZORPAY_KEY_ID = 'rzp_live_fixture';
   assert.equal((await request(a.url, null, a.cookie)).status, 503);
 });

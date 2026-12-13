@@ -143,7 +143,18 @@ export default function Checkout({ token }) {
         modal: { ondismiss: () => resolve(null) },
       }).open(),
     );
-    accept(await api(path + (proof ? '/confirm' : '/status'), proof || {}));
+    const result = await api(path + (proof ? '/confirm' : '/status'), proof || {});
+    accept(result);
+    if (result.status === 'pending' && result.captured) await waitForCredit(path);
+  }
+  // The gateway has the money, but minutes are added only when its signed webhook arrives.
+  async function waitForCredit(path) {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const latest = await api(path + '/status', {});
+      accept(latest);
+      if (latest.status !== 'pending') return;
+    }
   }
   async function cancel() {
     if (order) {
@@ -224,7 +235,12 @@ export default function Checkout({ token }) {
                 <p>Expires {date(order.endsAt)}</p>
               </div>
             )}
-            <p>No auto-renewal. Reply STOP anytime. 7-day refund.</p>
+            {order?.status === 'pending' && order.captured && (
+              <p role="status">Payment received. Adding your minutes… this page updates by itself.</p>
+            )}
+            <p>
+              No auto-renewal. Reply STOP anytime. <a href="/policies#refunds">Refund policy</a>
+            </p>
             {menu && (
               <button
                 disabled={busy}
