@@ -36,9 +36,11 @@ test('the voice worker sends mixed-language audio to Sarvam and reads its transc
     assert.equal(url,'https://api.sarvam.ai/speech-to-text');
     assert.equal(request.headers['api-subscription-key'],'fixture-key');
     assert.equal(request.body.get('mode'),'codemix');
+    assert.equal(request.body.get('file').type, 'audio/ogg');
+    assert.equal(await request.body.get('file').text(), 'fixture');
     return Response.json({transcript:'आज मेरा interview है।'});
   });
-  assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg',3),'आज मेरा interview है।');
+  assert.equal(await transcribe(Buffer.from('fixture'),'audio/ogg; codecs=opus',3),'आज मेरा interview है।');
 });
 
 test('"Hi Kiki · CODE" records the entry code and plays the introduction', async () => {
