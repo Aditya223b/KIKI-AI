@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { config } from './config.js';
+import { isSensitive } from './services/sensitive.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
@@ -275,7 +276,8 @@ export const memory = {
     for (const raw of facts || []) {
       const item = typeof raw === 'string' ? { fact: raw } : raw || {};
       const fact = String(item.fact || '').trim().slice(0, 160);
-      if (fact.length < 4 || known.has(fact.toLowerCase())) continue;
+      // The blocklist applies to every channel that saves memory: calls, WhatsApp and the web.
+      if (fact.length < 4 || known.has(fact.toLowerCase()) || isSensitive(fact) || isSensitive(item.about)) continue;
       known.add(fact.toLowerCase());
       db.prepare('INSERT INTO memory_facts (user_id, fact, category, about, call_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
         userId,
