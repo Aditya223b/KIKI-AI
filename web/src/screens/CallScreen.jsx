@@ -108,7 +108,7 @@ function RoundButton({ label, onClick, active, danger, children, disabled }) {
   );
 }
 
-export default function CallScreen({ user, onEnded }) {
+export default function CallScreen({ user, onEnded, sarvam=false }) {
   const mentor = user.mentor_step === 6;
   const [typedReply,setTypedReply] = useState('');
   const typedTurn = useRef(null);
@@ -188,7 +188,8 @@ export default function CallScreen({ user, onEnded }) {
     runToken.current = token;
     const live = () => runToken.current === token;
     const run = async () => {
-      let voiceAvailable = browserSttSupported;
+      let serverVoice=sarvam && typeof MediaRecorder!=='undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+      let voiceAvailable = serverVoice || browserSttSupported;
       if (!voiceAvailable && !mentor) {
         setError('Live calls need Google Chrome for now (the browser’s speech recognition).');
         setPhase('error');
@@ -198,13 +199,13 @@ export default function CallScreen({ user, onEnded }) {
       // browser's recognition needs the mic to itself).
       let mic = null;
       if (mentor && voiceAvailable && !navigator.mediaDevices?.getUserMedia) voiceAvailable=false;
-      if (mentor && isAndroid && voiceAvailable) {
+      if (mentor && isAndroid && voiceAvailable && !serverVoice) {
         try {
           const probe=await navigator.mediaDevices.getUserMedia({audio:true});
           probe.getTracks().forEach(track=>track.stop());
         } catch { voiceAvailable=false; }
       }
-      if (!isAndroid && (!mentor || voiceAvailable) && navigator.mediaDevices?.getUserMedia) {
+      if ((!isAndroid || serverVoice) && (!mentor || voiceAvailable) && navigator.mediaDevices?.getUserMedia) {
         try {
           mic = await openMic();
         } catch (e) {
@@ -280,6 +281,7 @@ export default function CallScreen({ user, onEnded }) {
         const input = new Promise(resolve => { resolveInput = resolve; });
         typedTurn.current = text => resolveInput({text,typed:true});
         const listener = voiceAvailable ? listenForTurn({
+          record:serverVoice,useStt:!serverVoice,
           lang: langRef.current,
           mic: micRef.current,
           silenceEndMs: start.silenceEndMs,
@@ -297,6 +299,25 @@ export default function CallScreen({ user, onEnded }) {
         listenerRef.current = null;
         setLevel(0);
         if (!live()) return;
+        if (serverVoice && !turn.aborted && !turn.typed && turn.heardSpeech) {
+          try {
+            if (!turn.audioBlob?.size) throw Error('empty recording');
+            setPhase('thinking');
+            const response=await fetch('/mentor-api/call/'+start.callId+'/transcribe',{
+              method:'POST',body:turn.audioBlob,signal:AbortSignal.timeout(18000)
+            });
+            if(!response.ok) throw Error('transcription unavailable');
+            turn.text=(await response.json()).text;
+            turn.noise=!turn.text;
+          } catch {
+            serverVoice=false;
+            voiceAvailable=browserSttSupported;
+            if(isAndroid){micRef.current?.close();micRef.current=null;}
+            if(live()) addCaption({id:Date.now(),role:'system',text:voiceAvailable?'Please say that again. Switching to browser recognition.':'Voice recognition is unavailable. You can type your reply.'});
+            continue;
+          }
+          if(!live()) return;
+        }
         if (mentor && turn.error && turn.error !== 'no-speech') {
           voiceAvailable = false;
           addCaption({id:Date.now(),role:'system',text:'Voice recognition is unavailable. Type your reply below to continue.'});
@@ -497,6 +518,7 @@ export default function CallScreen({ user, onEnded }) {
         </div>
         <div className="text-center" role="status" aria-live="polite">
           <div className="text-base font-medium">{status}</div>
+          {mentor && phase==='kiki' && !timeUpRef.current && <button type="button" onClick={()=>player.stop()} className="mt-2 rounded-full bg-white/15 px-4 py-2">My turn</button>}
           {phase==='confirmTyping' && <><p>Voice input is unavailable. You can use this call for typed practice.</p><button className="mt-3 rounded-full bg-white px-4 py-2 text-black" onClick={()=>confirmTyping.current?.()}>Join with typed replies</button></>}
           {error && <p className="mt-2 max-w-[300px] text-sm text-white/85">{error}</p>}
         </div>

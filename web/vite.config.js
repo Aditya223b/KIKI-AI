@@ -6,6 +6,6 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { '/mentor-api':'http://localhost:3000', '/api': 'http://localhost:3000' },
+    proxy: { '/signup':'http://localhost:3000', '/mentor-api':'http://localhost:3000', '/api': 'http://localhost:3000' },
   },
 });

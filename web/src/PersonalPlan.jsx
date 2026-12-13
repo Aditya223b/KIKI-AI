@@ -150,7 +150,7 @@ export default function PersonalPlan({ token }) {
           </div>
           <section>
             <Allowance bank={data.allowance}/>
-            {data.canPractise && !data.allowance.reason && <a className="plan-link" href="/mentor">Start practice</a>}
+            {data.canPractise && !data.allowance.reason && <a className="plan-link" href="/call">Start practice</a>}
             <p>Free trial: {data.allowance.trialLimit} calls up to {duration(data.allowance.trialSeconds)} each. Paid plans include a balance of practice minutes through the plan end date.</p>
             {data.canPractise && <a className="plan-link" href={'/u/'+token+'/pay'}>Choose a plan or top up</a>}
             <h2>Your progress</h2>

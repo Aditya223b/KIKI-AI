@@ -24,14 +24,14 @@ export default function Landing() {
     setBusy(true); setError('');
     try {
       if (challenge) {await signup('verify',{challenge,code}); setSigned(true);}
-      else {const result=await signup('start',{phone,consent}); setChallenge(result.challenge);}
+      else {const result=await signup('start',{phone,consent,src:new URLSearchParams(location.search).get('code') || new URLSearchParams(location.search).get('src')}); setChallenge(result.challenge);}
     } catch (e) {setError(e.message);} finally {setBusy(false);}
   }
   return <main className="join">
     <header><span className="kiki-mark" aria-hidden="true">k</span> Kiki</header>
     <div className="join-grid"><section>
       <h1>Find your voice.<br/><em>One note at a time.</em></h1>
-      <p className="join-lead">Practise English or Hindi with Kiki on WhatsApp. Send a voice note about your day and pick up where you left off.</p>
+      <p className="join-lead">Meet Kiki on WhatsApp. Send a voice note about your English goal, then join a five-minute practice call in your browser.</p>
       <div className="join-wave" aria-hidden="true">{Array.from({length:43},(_,i)=><i key={i} style={{height:(10+Math.abs(Math.sin(i*.61)*Math.cos(i*.15))*56)+'px'}}/>)}</div>
     </section><section className="join-card">
       {signed ? <div role="status"><h2>Thank you!</h2><p>Open WhatsApp and go to your chat with Kiki. Send a voice note there to continue practising.</p></div> :

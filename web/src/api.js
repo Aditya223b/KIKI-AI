@@ -2,7 +2,7 @@
 // works behind Vite's dev proxy, in Docker, and on a deployed HTTPS link.
 
 async function request(path, { method = 'GET', body } = {}) {
-  const res = await fetch(location.pathname==='/mentor'?path.replace('/api/','/mentor-api/'):path, {
+  const res = await fetch(location.pathname==='/call'?path.replace('/api/','/mentor-api/'):path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
@@ -41,7 +41,7 @@ export const api = {
   callEndBeacon: (userId, callId) => {
     try {
       const blob = new Blob([JSON.stringify({ userId, callId })], { type: 'application/json' });
-      navigator.sendBeacon?.(location.pathname==='/mentor'?'/mentor-api/call/end':'/api/call/end', blob);
+      navigator.sendBeacon?.(location.pathname==='/call'?'/mentor-api/call/end':'/api/call/end', blob);
     } catch {
       /* ignore */
     }

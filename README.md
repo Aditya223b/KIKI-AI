@@ -229,7 +229,7 @@ On this Mac, run `./whatsapp/local.command` in Terminal from the repository root
 2. Wait for **Kiki is connected**. From another WhatsApp account, message Kiki **Hi**, then record a voice note answering her question. Text also works.
 3. Leave the terminal open during testing. Ctrl+C stops the demo. Relaunch to reuse the session. The local pairing and replay records live under `data/whatsapp/`, and learner data under `data/whatsapp-demo/`. A provider failure can result in a text reply.
 
-Alternatively, with Docker running, use `TTS_PROVIDER=sarvam docker compose --profile whatsapp up --build` and scan the worker’s QR. Compose keeps its own pairing state in a named volume. Run one worker per WhatsApp session. Learners only need Kiki’s number. This demo supports voice notes and replies in the same chat. Live WhatsApp calls and scheduled outbound reminders are outside this build.
+Alternatively, with Docker running, use `TTS_PROVIDER=sarvam docker compose --profile whatsapp up --build` and scan the worker’s QR. Compose keeps its own pairing state in a named volume. Run one worker per WhatsApp session. Learners only need Kiki’s number. This demo supports voice notes and replies in the same chat. Practice calls open in the browser from WhatsApp invitations.
 
 ### Learner signup and cross-channel context
 
@@ -241,29 +241,23 @@ SQLite indexes accepted learner transcripts, including older chat and call messa
 
 Run `node --test server/test/signup-context.test.js whatsapp/bridge.test.js` for the enrolment, isolation, welcome and cross-channel regression tests.
 
-### Sprint 1 · mentor QR entry
+### WhatsApp signup and browser practice
 
-Open `/mentor` (or `/?src=NIT2026`) for the phone-friendly browser demo. The printable QR is `/mentor-qr.png`. WhatsApp verification stays on the untagged public landing page. No phone number is collected in mentor mode. The adult declaration creates an anonymous, cookie-bound learner. The five answers and current step are persisted in SQLite; refresh resumes on the same browser. Clearing cookies starts a new learner.
+Open `/?code=NIT2026` for a partner signup, or `/` for organic entry. Existing QR links using `?src=`, `/mentor`, and `/practice` open the same signup. The shared WhatsApp worker delivers the OTP and an introduction after verification. Learners confirm they are adults and send voice notes about their English goal and deadline. A single answer can supply both. Text works too.
 
-Hindi and English prompts have tap-to-hear playback. Other comfort languages use bilingual prompts. The mic transcribes into an editable answer; buttons and typing work without browser speech services. The day sample sets the initial English dial using the existing target-word heuristic. Skipping it uses 20%. Goal buttons work offline from providers. Free answers use the configured model or the keyword fallback. `NIT2026` and `SPEAK26` identify demo partners; unknown codes are organic. The invite opens the existing browser call. Completing the finale plan, progress, minutes and purchase journey is a later sprint.
+A learner saying “call me now” receives a one-use browser link valid for one hour. Opening the link establishes a session for the verified learner, including on a fresh browser. The learner taps Start to begin practice. Set `KIKI_PUBLIC_ORIGIN` to the public HTTPS frontend address for links sent to phones. After a completed call, the worker sends a recap and plan link. “Tomorrow at 6 AM” schedules a link, “daily at 8 PM” opts into daily invitations, and “stop” pauses them. Times use India time. Daily invitations run between 08:00 and 21:30.
 
-Run `node --test server/test/mentor.test.js` for the no-key acceptance test. With Docker, open `http://localhost:3000/mentor` after `docker compose up --build`.
-
-**Intro video (optional).** Put a short clip at `web/public/kiki-intro.mp4` and rebuild. It appears above the first question once it has loaded, never blocks answering, and is skipped silently if the file is missing.
-
-**Tamil and Telugu.** Learners who pick தமிழ் or తెలుగు see every onboarding screen in their language, with the English after it. In calls, Kiki gives her instructions in Tamil or Telugu and the practice sentence in English. The copy lives in `web/src/mentorI18n.js` (screens) and `server/services/mentorI18n.js` (call lines). Anything missing falls back to Hindi + English. The question recordings are English for these learners. Kiki's voice depends on the phone having a Tamil or Telugu voice; captions always show the text. Get a native speaker to review the wording before wider use.
-
-**Partner pages and codes.** `/partner/NIT2026` shows the partner's name, a start button that opens `/mentor?src=NIT2026`, and aggregate counts only. On WhatsApp, a first message of "Hi Kiki · NIT2026" records the same attribution (`source_channel` d2b, `source_code` NIT2026). Unknown codes are stored as d2c / organic, and the first code wins. Partners live in the `partners` table.
+Run `node --test server/test/*.test.js whatsapp/bridge.test.js` for local integration coverage. Tests use an isolated database and simulate WhatsApp delivery. Real OTPs require a paired worker.
 
 ### Mentor practice calls
 
-The first mentor browser call lasts up to five minutes. Later sessions use the learner’s saved duration. SQLite keeps the original start time and current exercise across reconnects. An interview or exam within three days selects a rehearsal prompt. A learner preparing to move abroad practises an airport conversation close to departure.
+The first mentor browser call lasts up to five minutes. With Sarvam configured, supported browsers record short turns for server-side transcription. If unavailable, the call can use browser recognition or typed replies. Audio submitted for transcription is processed in memory. Later sessions use the learner’s saved duration. SQLite keeps the original start time and current exercise across reconnects. An interview or exam within three days selects a rehearsal prompt. A learner preparing to move abroad practises an airport conversation close to departure.
 
 Kiki asks for an idea, builds an English sentence, listens for it, then asks the learner to replace one word. With a model key she can translate free-form ideas. Offline she recognises a small set of common expressions and labels other examples as practice sentences. Low-confidence speech prompts clarification. When recognition supplies no confidence score, a multiword transcript is required and only a full normalized match earns phrase credit. A typed reply supports phones with unavailable recognition and can advance the exercise without earning spoken credit. Replaying a request with the same ID returns the stored result.
 
 ### Mentor plans and progress cards
 
-After a mentor call, the learner can open their plan from the call card at `/mentor`. The random `/u/:token` link also works in another browser without a session. Anyone holding the link can read the goal, timeline and practice progress. The public response omits account IDs, contact details and raw transcripts. Goal templates cover interviews, study, moving abroad and everyday conversation. An optional model can personalise the wording on first open within a short time budget. SQLite keeps the resulting timeline stable. Completed call records drive durations, and a tick means speaking practice was recorded on that day. Available minutes and purchases belong to the minutes-bank and payment sprints.
+After a mentor call, the learner can open their plan from the WhatsApp recap or the completed call page. The random `/u/:token` link also works in another browser without a session. Anyone holding the link can read the goal, timeline and practice progress. The public response omits account IDs, contact details and raw transcripts. Goal templates cover interviews, study, moving abroad and everyday conversation. An optional model can personalise the wording on first open within a short time budget. SQLite keeps the resulting timeline stable. Completed call records drive durations, and a tick means speaking practice was recorded on that day. Available minutes and purchases belong to the minutes-bank and payment sprints.
 
 ### Minutes bank
 

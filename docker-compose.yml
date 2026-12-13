@@ -11,6 +11,7 @@ services:
       PORT: "3000"
       KIKI_SIGNUP_PORT: "3086"
       KIKI_SIGNUP_HOST: 0.0.0.0
+      KIKI_PUBLIC_ORIGIN: ${KIKI_PUBLIC_ORIGIN:-http://localhost:3000}
       KIKI_WORKER_TOKEN: ${KIKI_WORKER_TOKEN:-}
       DATA_DIR: /data
       LLM_PROVIDER: ${LLM_PROVIDER:-}
