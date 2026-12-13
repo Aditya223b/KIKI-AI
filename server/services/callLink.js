@@ -40,3 +40,5 @@ export function publicOrigin() {
 export const callLink = (userId) => publicOrigin() + '/call?wa=' + makeCallToken(userId);
 export const planLink = (userId, planUrl) => publicOrigin() + planUrl + '?wa=' + makeCallToken(userId);
 export const payLink = (userId, planUrl) => publicOrigin() + planUrl + '/pay?wa=' + makeCallToken(userId);
+// The private dashboard (/me), opened already signed in.
+export const dashboardLink = (userId) => publicOrigin() + '/me?wa=' + makeCallToken(userId);
