@@ -101,7 +101,12 @@ test('verified WhatsApp learner opens a private browser call, receives one recap
     assert.equal(recap.type,'recap');
     assert.equal((await worker('outbox/claim')).job,null);
     assert.match(recap.payload,/practice minutes left/);
-    const plan=recap.payload.match(/\/u\/([0-9a-f]+)/)[1];
+    // The recap links to the dashboard with a signed token that signs a fresh browser in.
+    const wa=recap.payload.match(/https:\/\/practice\.example\/me\?wa=(\S+)/)[1];
+    const linked=await post('/mentor-api/link',{token:wa});
+    assert.equal(linked.status,200);
+    assert.equal((await linked.json()).user.id,id);
+    const plan=db.prepare('SELECT page_token FROM plans WHERE user_id=?').get(id).page_token;
     const data=await (await fetch(url+'/mentor-api/plans/'+plan,{headers:{cookie}})).json();
     assert.equal(data.calls,1);
     assert.equal(data.goal,session.user.goal_text);

@@ -93,7 +93,10 @@ export default function PersonalPlan({ token }) {
         );
         if (!res.ok)
           throw new Error(res.status === 404 ? 'missing' : 'offline');
-        setData(await res.json());
+        const plan = await res.json();
+        // The plan's owner gets the full dashboard; anyone else sees only the plan.
+        if (plan.canPractise) return location.replace('/me');
+        setData(plan);
         setError('');
       } catch (e) {
         if (!controller.signal.aborted)

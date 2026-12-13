@@ -14,11 +14,14 @@
     {"source": "/mentor-api/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/mentor-api/:path*"},
     {"source": "/signup/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/signup/:path*"},
     {"source": "/api/:path*", "destination": "https://sandbox.tuezdayai.com/kiki-service/api/:path*"},
-    {"source": "/practice", "destination": "/index.html"}
+    {"source": "/practice", "destination": "/index.html"},
+    {"source": "/me", "destination": "/index.html"},
+    {"source": "/policies", "destination": "/index.html"}
   ],
   "headers": [
     {"source": "/u/:token/pay", "headers": [{"key": "Referrer-Policy", "value":"no-referrer"},{"key":"X-Robots-Tag","value":"noindex, nofollow"}]},
     {"source": "/u/:token", "headers": [{"key": "X-Robots-Tag", "value": "noindex, nofollow"}]},
+    {"source": "/me", "headers": [{"key": "X-Robots-Tag", "value": "noindex, nofollow"}]},
     {"source": "/(.*)", "headers": [{"key": "Referrer-Policy", "value": "same-origin"}, {"key": "X-Content-Type-Options", "value": "nosniff"}]}
   ]
 }
